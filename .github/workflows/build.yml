@@ -1,0 +1,159 @@
+name: Build GimblePlay Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web app for APK
+        env:
+          # Override in GitHub Settings -> Secrets and variables -> Actions -> Variables (VITE_SERVER_URL)
+          VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL || 'https://ais-pre-hv3bqlhpzoqwxbwgldkq4i-999156307564.asia-southeast1.run.app' }}
+        run: npm run build
+
+      - name: Install Capacitor packages
+        run: npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+
+      - name: Create or update Android project (com.gimbleplay.vinils)
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure package name, INTERNET permission & landscape orientation
+        run: |
+          python3 -c '
+          import os, re
+          gradle_path = "android/app/build.gradle"
+          if os.path.exists(gradle_path):
+              txt = open(gradle_path).read()
+              txt = re.sub(r"applicationId\s+\"[^\"]+\"", "applicationId \"com.gimbleplay.vinils\"", txt)
+              open(gradle_path, "w").write(txt)
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest_path):
+              m = open(manifest_path).read()
+              if "android.permission.INTERNET" not in m:
+                  m = m.replace("<application", "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <application", 1)
+              if "android:screenOrientation=" not in m:
+                  m = re.sub(r"(<activity[^>]*android:name=\"\.MainActivity\")", r"\1\n            android:screenOrientation=\"sensorLandscape\"", m, count=1)
+              open(manifest_path, "w").write(m)
+          '
+
+      - name: Place google-services.json if provided
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "Applied google-services.json from GitHub Secret."
+          elif [ -f "google-services.json" ]; then
+            cp google-services.json android/app/google-services.json
+            echo "Copied google-services.json from repository root."
+          elif [ -f "android/app/google-services.json" ]; then
+            echo "Using committed android/app/google-services.json."
+          else
+            echo "No google-services.json found yet — building APK without native Google Services plugin."
+          fi
+
+      - name: Enable Google Services Gradle plugin if google-services.json exists
+        run: |
+          if [ -f "android/app/google-services.json" ]; then
+            python3 -c '
+          root_gradle = "android/build.gradle"
+          rg = open(root_gradle).read()
+          if "com.google.gms:google-services" not in rg:
+              rg = rg.replace("dependencies {", "dependencies {\n        classpath '\''com.google.gms:google-services:4.4.2'\''", 1)
+              open(root_gradle, "w").write(rg)
+          app_gradle = "android/app/build.gradle"
+          ag = open(app_gradle).read()
+          if "com.google.gms.google-services" not in ag:
+              ag += "\napply plugin: '\''com.google.gms.google-services'\''\n"
+              open(app_gradle, "w").write(ag)
+          '
+          fi
+
+      - name: Configure keystore and print SHA-1 / SHA-256 fingerprints
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+            KEYSTORE_PATH="android/app/release.keystore"
+            STORE_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            ALIAS="$ANDROID_KEY_ALIAS"
+            echo "BUILD_TYPE=release" >> $GITHUB_ENV
+            echo "Using release keystore from GitHub Secrets."
+          else
+            if [ ! -f ~/.android/debug.keystore ]; then
+              keytool -genkey -v -keystore ~/.android/debug.keystore \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            KEYSTORE_PATH="$HOME/.android/debug.keystore"
+            STORE_PASS="android"
+            ALIAS="androiddebugkey"
+            echo "BUILD_TYPE=debug" >> $GITHUB_ENV
+            echo "Using debug keystore (add ANDROID_KEYSTORE_BASE64 secrets for a signed release APK)."
+          fi
+
+          echo "=== Firebase Android Signing Fingerprints (com.gimbleplay.vinils) ===" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASS" -alias "$ALIAS" \
+            | grep -E "SHA1:|SHA256:" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build Android APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          if [ "$BUILD_TYPE" = "release" ]; then
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          else
+            ./gradlew assembleDebug
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GimblePlay-APK
+          path: android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
