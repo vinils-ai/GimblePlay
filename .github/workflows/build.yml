@@ -13,6 +13,41 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Ensure project files are extracted at repo root
+        run: |
+          if [ ! -f "package.json" ]; then
+            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1 || true)
+            if [ -n "$ZIP_FILE" ]; then
+              echo "Found zip file '$ZIP_FILE' — extracting automatically..."
+              unzip -o "$ZIP_FILE" -d _extracted_app
+              if [ -f "_extracted_app/package.json" ]; then
+                cp -r _extracted_app/. .
+              else
+                INNER_PKG=$(find _extracted_app -maxdepth 3 -name "package.json" | head -n 1 || true)
+                if [ -n "$INNER_PKG" ]; then
+                  INNER_DIR=$(dirname "$INNER_PKG")
+                  echo "Copying files from $INNER_DIR..."
+                  cp -r "$INNER_DIR"/. .
+                fi
+              fi
+              rm -rf _extracted_app
+            else
+              INNER_PKG=$(find . -maxdepth 3 -name "package.json" -not -path "./node_modules/*" | head -n 1 || true)
+              if [ -n "$INNER_PKG" ]; then
+                INNER_DIR=$(dirname "$INNER_PKG")
+                echo "Moving project files from $INNER_DIR to repo root..."
+                cp -r "$INNER_DIR"/. .
+              fi
+            fi
+          fi
+          if [ ! -f "package.json" ]; then
+            echo "ERROR: package.json not found! Please extract and push your project files to GitHub."
+            ls -la
+            exit 1
+          fi
+          echo "Project root verified:"
+          ls -la
+
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -24,8 +59,35 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER=$(command -v sdkmanager || ls "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1 || true)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          fi
+          echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
+          echo "Using Android SDK at $SDK_DIR"
+
+      - name: Ensure capacitor.config.json exists
+        run: |
+          if [ ! -f "capacitor.config.json" ]; then
+            cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.gimbleplay.vinils",
+            "appName": "GimblePlay",
+            "webDir": "dist",
+            "server": {
+              "androidScheme": "https"
+            },
+            "android": {
+              "allowMixedContent": false
+            }
+          }
+          EOF
+            echo "Created capacitor.config.json for com.gimbleplay.vinils"
+          fi
 
       - name: Install web dependencies
         run: npm install --legacy-peer-deps
