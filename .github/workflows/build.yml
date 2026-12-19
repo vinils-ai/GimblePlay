@@ -108,40 +108,7 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure package name, INTERNET permission & landscape orientation
-        run: |
-          python3 -c '
-          import os, re, xml.etree.ElementTree as ET
-          gradle_path = "android/app/build.gradle"
-          if os.path.exists(gradle_path):
-              txt = open(gradle_path).read()
-              txt = re.sub(r"applicationId\s+\x27[^\x27]+\x27|applicationId\s+\"[^\"]+\"", "applicationId \"com.gimbleplay.vinils\"", txt)
-              open(gradle_path, "w").write(txt)
-          manifest_path = "android/app/src/main/AndroidManifest.xml"
-          if os.path.exists(manifest_path):
-              ns = "http://schemas.android.com/apk/res/android"
-              ET.register_namespace("android", ns)
-              tree = ET.parse(manifest_path)
-              root = tree.getroot()
-              has_internet = any(
-                  el.tag == "uses-permission" and el.get("{" + ns + "}name") == "android.permission.INTERNET"
-                  for el in root
-              )
-              if not has_internet:
-                  perm = ET.Element("uses-permission")
-                  perm.set("{" + ns + "}name", "android.permission.INTERNET")
-                  root.append(perm)
-              app = root.find("application")
-              if app is not None:
-                  for act in app.findall("activity"):
-                      if act.get("{" + ns + "}name") == ".MainActivity":
-                          act.set("{" + ns + "}screenOrientation", "sensorLandscape")
-              tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
-              ET.parse(manifest_path)
-              print("Validated AndroidManifest.xml successfully.")
-          '
-
-      - name: Place google-services.json if provided
+      - name: Place google-services.json into android/app/
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
@@ -151,28 +118,145 @@ jobs:
           elif [ -f "google-services.json" ]; then
             cp google-services.json android/app/google-services.json
             echo "Copied google-services.json from repository root."
+          elif [ -f "public/assets/aistudio/google-services_e6e02269.json" ]; then
+            cp public/assets/aistudio/google-services_e6e02269.json android/app/google-services.json
+            echo "Copied google-services.json from uploaded attachment."
           elif [ -f "android/app/google-services.json" ]; then
-            echo "Using committed android/app/google-services.json."
+            echo "Using existing android/app/google-services.json."
           else
-            echo "No google-services.json found yet — building APK without native Google Services plugin."
+            echo "WARNING: google-services.json not found — continuing without native Firebase Gradle plugin."
           fi
 
-      - name: Enable Google Services Gradle plugin if google-services.json exists
+      - name: Configure package name, INTERNET permission, landscape & Firebase (Groovy + Kotlin DSL)
         run: |
-          if [ -f "android/app/google-services.json" ]; then
-            python3 -c '
-          root_gradle = "android/build.gradle"
-          rg = open(root_gradle).read()
-          if "com.google.gms:google-services" not in rg:
-              rg = rg.replace("dependencies {", "dependencies {\n        classpath '\''com.google.gms:google-services:4.4.2'\''", 1)
-              open(root_gradle, "w").write(rg)
-          app_gradle = "android/app/build.gradle"
-          ag = open(app_gradle).read()
-          if "com.google.gms.google-services" not in ag:
-              ag += "\napply plugin: '\''com.google.gms.google-services'\''\n"
-              open(app_gradle, "w").write(ag)
-          '
-          fi
+          python3 - << 'PYEOF'
+          import json, os, re, xml.etree.ElementTree as ET
+
+          APP_ID = "com.gimbleplay.vinils"
+          FIREBASE_BOM = "33.7.0"
+          GOOGLE_SERVICES_VER = "4.4.2"
+          has_gs = False
+
+          gs_path = "android/app/google-services.json"
+          if os.path.exists(gs_path):
+              try:
+                  gs_data = json.load(open(gs_path, "r", encoding="utf-8"))
+                  pkgs = [
+                      c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+                      for c in gs_data.get("client", [])
+                  ]
+                  has_gs = APP_ID in pkgs
+                  print(f"google-services.json project={gs_data.get('project_info', {}).get('project_id')} packages={pkgs}")
+                  if not has_gs:
+                      print(f"WARNING: {APP_ID} not found in google-services.json clients!")
+              except Exception as e:
+                  print(f"WARNING: Invalid google-services.json: {e}")
+
+          # 1. Patch AndroidManifest.xml cleanly via ElementTree
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest_path):
+              ns = "http://schemas.android.com/apk/res/android"
+              ET.register_namespace("android", ns)
+              tree = ET.parse(manifest_path)
+              root = tree.getroot()
+              has_internet = any(
+                  el.tag == "uses-permission" and el.get(f"{{{ns}}}name") == "android.permission.INTERNET"
+                  for el in root
+              )
+              if not has_internet:
+                  perm = ET.Element("uses-permission")
+                  perm.set(f"{{{ns}}}name", "android.permission.INTERNET")
+                  root.append(perm)
+              app = root.find("application")
+              if app is not None:
+                  for act in app.findall("activity"):
+                      if act.get(f"{{{ns}}}name") == ".MainActivity":
+                          act.set(f"{{{ns}}}screenOrientation", "sensorLandscape")
+              tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+              ET.parse(manifest_path)
+              print("Validated AndroidManifest.xml successfully.")
+
+          # 2. Patch Root build.gradle (Groovy)
+          root_groovy = "android/build.gradle"
+          if os.path.exists(root_groovy):
+              rg = open(root_groovy, "r", encoding="utf-8").read()
+              if has_gs and "com.google.gms:google-services" not in rg:
+                  rg = rg.replace(
+                      "dependencies {",
+                      f"dependencies {{\n        classpath 'com.google.gms:google-services:{GOOGLE_SERVICES_VER}'",
+                      1,
+                  )
+                  open(root_groovy, "w", encoding="utf-8").write(rg)
+                  print("Added google-services classpath to android/build.gradle (Groovy).")
+
+          # 3. Patch Root build.gradle.kts (Kotlin DSL)
+          root_kts = "android/build.gradle.kts"
+          if os.path.exists(root_kts):
+              rk = open(root_kts, "r", encoding="utf-8").read()
+              if has_gs and "com.google.gms.google-services" not in rk:
+                  if "plugins {" in rk:
+                      rk = rk.replace(
+                          "plugins {",
+                          f'plugins {{\n    id("com.google.gms.google-services") version "{GOOGLE_SERVICES_VER}" apply false',
+                          1,
+                      )
+                  else:
+                      rk = f'plugins {{\n    id("com.google.gms.google-services") version "{GOOGLE_SERVICES_VER}" apply false\n}}\n\n' + rk
+                  open(root_kts, "w", encoding="utf-8").write(rk)
+                  print("Added google-services plugin to android/build.gradle.kts (Kotlin DSL).")
+
+          # 4. Patch App build.gradle (Groovy)
+          app_groovy = "android/app/build.gradle"
+          if os.path.exists(app_groovy):
+              ag = open(app_groovy, "r", encoding="utf-8").read()
+              ag = re.sub(
+                  r"""applicationId\s+['"][^'"]+['"]""",
+                  f'applicationId "{APP_ID}"',
+                  ag,
+              )
+              if has_gs:
+                  if "firebase-bom" not in ag and "dependencies {" in ag:
+                      fb_deps = (
+                          f"dependencies {{\n"
+                          f"    implementation platform('com.google.firebase:firebase-bom:{FIREBASE_BOM}')\n"
+                          f"    implementation 'com.google.firebase:firebase-analytics'\n"
+                          f"    implementation 'com.google.firebase:firebase-auth'\n"
+                          f"    implementation 'com.google.firebase:firebase-firestore'"
+                      )
+                      ag = ag.replace("dependencies {", fb_deps, 1)
+                  if "com.google.gms.google-services" not in ag:
+                      ag += "\napply plugin: 'com.google.gms.google-services'\n"
+              open(app_groovy, "w", encoding="utf-8").write(ag)
+              print("Updated android/app/build.gradle (Groovy) with package & Firebase.")
+
+          # 5. Patch App build.gradle.kts (Kotlin DSL)
+          app_kts = "android/app/build.gradle.kts"
+          if os.path.exists(app_kts):
+              ak = open(app_kts, "r", encoding="utf-8").read()
+              ak = re.sub(
+                  r'applicationId\s*=\s*"[^"]+"',
+                  f'applicationId = "{APP_ID}"',
+                  ak,
+              )
+              if has_gs:
+                  if "com.google.gms.google-services" not in ak and "plugins {" in ak:
+                      ak = ak.replace(
+                          "plugins {",
+                          'plugins {\n    id("com.google.gms.google-services")',
+                          1,
+                      )
+                  if "firebase-bom" not in ak and "dependencies {" in ak:
+                      fb_deps_kts = (
+                          f'dependencies {{\n'
+                          f'    implementation(platform("com.google.firebase:firebase-bom:{FIREBASE_BOM}"))\n'
+                          f'    implementation("com.google.firebase:firebase-analytics")\n'
+                          f'    implementation("com.google.firebase:firebase-auth")\n'
+                          f'    implementation("com.google.firebase:firebase-firestore")'
+                      )
+                      ak = ak.replace("dependencies {", fb_deps_kts, 1)
+              open(app_kts, "w", encoding="utf-8").write(ak)
+              print("Updated android/app/build.gradle.kts (Kotlin DSL) with package & Firebase.")
+          PYEOF
 
       - name: Configure keystore and print SHA-1 / SHA-256 fingerprints
         env:
