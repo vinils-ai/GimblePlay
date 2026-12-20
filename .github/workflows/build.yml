@@ -103,7 +103,7 @@ jobs:
         run: npm run build
 
       - name: Install Capacitor & native Firebase Auth packages
-        run: npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor-firebase/authentication@7
+        run: npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor-firebase/authentication@7
 
       - name: Create or update Android project (com.gimbleplay.vinils)
         run: |
@@ -111,9 +111,15 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
-          if [ -f "android/app/src/main/assets/capacitor.plugins.json" ]; then
-            echo "Registered Capacitor plugins:"
-            cat android/app/src/main/assets/capacitor.plugins.json
+          if [ ! -f "android/app/src/main/assets/capacitor.plugins.json" ]; then
+            echo "::error title=Missing capacitor.plugins.json::npx cap sync android did not generate capacitor.plugins.json!"
+            exit 1
+          fi
+          echo "Registered Capacitor plugins:"
+          cat android/app/src/main/assets/capacitor.plugins.json
+          if ! grep -q "FirebaseAuthentication" android/app/src/main/assets/capacitor.plugins.json; then
+            echo "::error title=Plugin Not Registered::FirebaseAuthentication was not registered by npx cap sync android!"
+            exit 1
           fi
 
       - name: Place google-services.json into android/app/
@@ -216,7 +222,7 @@ jobs:
               ET.parse(strings_path)
               print("Updated strings.xml with default_web_client_id.")
 
-          # 3. Ensure minSdkVersion >= 23 for Firebase Credential Manager
+          # 3. Ensure minSdkVersion >= 23 and rgcfaIncludeGoogle = true for native Google Sign-In
           vars_gradle = "android/variables.gradle"
           if os.path.exists(vars_gradle):
               vg = open(vars_gradle, "r", encoding="utf-8").read()
@@ -225,7 +231,18 @@ jobs:
                   lambda m: f"minSdkVersion = {max(23, int(m.group(1)))}",
                   vg,
               )
+              if "rgcfaIncludeGoogle" in vg:
+                  vg = re.sub(
+                      r"rgcfaIncludeGoogle\s*=\s*(true|false)",
+                      "rgcfaIncludeGoogle = true",
+                      vg,
+                  )
+              elif "}" in vg:
+                  vg = vg.replace("}", "    rgcfaIncludeGoogle = true\n}", 1)
+              else:
+                  vg += "\next { rgcfaIncludeGoogle = true }\n"
               open(vars_gradle, "w", encoding="utf-8").write(vg)
+              print("Updated android/variables.gradle (minSdkVersion >= 23, rgcfaIncludeGoogle = true).")
 
           # 4. Patch Root build.gradle (Groovy)
           root_groovy = "android/build.gradle"
