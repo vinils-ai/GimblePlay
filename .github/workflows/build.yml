@@ -122,9 +122,12 @@ jobs:
           elif [ -f "google-services.json" ]; then
             cp google-services.json android/app/google-services.json
             echo "Copied google-services.json from repository root."
+          elif [ -f "public/assets/aistudio/google-services__1__32b134d5.json" ]; then
+            cp public/assets/aistudio/google-services__1__32b134d5.json android/app/google-services.json
+            echo "Copied updated google-services.json (with SHA-1) from uploaded attachment."
           elif [ -f "public/assets/aistudio/google-services_e6e02269.json" ]; then
             cp public/assets/aistudio/google-services_e6e02269.json android/app/google-services.json
-            echo "Copied google-services.json from uploaded attachment."
+            echo "Copied google-services.json from previous uploaded attachment."
           elif [ -f "android/app/google-services.json" ]; then
             echo "Using existing android/app/google-services.json."
           else
@@ -328,11 +331,32 @@ jobs:
             echo "Using debug keystore (add ANDROID_KEYSTORE_BASE64 secrets for a signed release APK)."
           fi
 
-          echo "=== Firebase Android Signing Fingerprints (com.gimbleplay.vinils) ===" | tee -a "$GITHUB_STEP_SUMMARY"
+          KEY_INFO=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASS" -alias "$ALIAS")
+          SHA1_LINE=$(echo "$KEY_INFO" | grep "SHA1:" | head -n 1 | xargs)
+          SHA256_LINE=$(echo "$KEY_INFO" | grep "SHA256:" | head -n 1 | xargs)
+          echo "============================================================"
+          echo "$SHA1_LINE"
+          echo "$SHA256_LINE"
+          echo "============================================================"
+          echo "::notice title=GimblePlay SHA-1 ($BUILD_TYPE)::$SHA1_LINE"
+          echo "::notice title=GimblePlay SHA-256 ($BUILD_TYPE)::$SHA256_LINE"
+          echo "### Firebase Android Signing Fingerprints (\`com.gimbleplay.vinils\` — \`$BUILD_TYPE\`)" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASS" -alias "$ALIAS" \
-            | grep -E "SHA1:|SHA256:" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "$SHA1_LINE" >> "$GITHUB_STEP_SUMMARY"
+          echo "$SHA256_LINE" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if [ "$BUILD_TYPE" = "debug" ]; then
+            echo "::warning title=Temporary Debug Keystore::This SHA-1 changes every run until you save a permanent keystore in GitHub Secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)."
+          fi
+
+          if [ -f "android/app/google-services.json" ]; then
+            RAW_SHA1=$(echo "$SHA1_LINE" | sed 's/.*SHA1:[[:space:]]*//' | tr -d ':' | tr 'A-F' 'a-f')
+            if grep -qi "$RAW_SHA1" android/app/google-services.json; then
+              echo "::notice title=Firebase SHA-1 Match::Keystore SHA-1 MATCHES google-services.json! Native Google Sign-In is ready."
+            else
+              echo "::warning title=SHA-1 Mismatch::Keystore SHA-1 ($RAW_SHA1) was not found inside google-services.json. Double-check your ANDROID_KEYSTORE_BASE64 secret or Firebase fingerprints."
+            fi
+          fi
 
       - name: Build Android APK
         working-directory: android
