@@ -99,8 +99,9 @@ jobs:
 
       - name: Build web app for APK
         env:
-          # Override in GitHub Settings -> Secrets and variables -> Actions -> Variables (VITE_SERVER_URL)
-          VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL || 'https://ais-pre-hv3bqlhpzoqwxbwgldkq4i-999156307564.asia-southeast1.run.app' }}
+          # Override in GitHub Settings -> Secrets and variables -> Actions -> Variables
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://botlasbekkfpwjgllmwg.supabase.co' }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || 'sb_publishable_QTLmGrMIwrDZfslbEvCTdg_zXAAP2Fn' }}
         run: npm run build
 
       - name: Install Capacitor, native Firebase Auth & AdMob packages
