@@ -153,7 +153,9 @@ jobs:
             echo "WARNING: google-services.json not found — continuing without native Firebase Gradle plugin."
           fi
 
-      - name: Configure package name, INTERNET, landscape, strings.xml & Firebase (Groovy + Kotlin DSL)
+      - name: Configure package name, universal Android compatibility, strings.xml & Firebase (Groovy + Kotlin DSL)
+        env:
+          GITHUB_RUN_NUM: ${{ github.run_number }}
         run: |
           python3 - << 'PYEOF'
           import json, os, re, xml.etree.ElementTree as ET
@@ -162,6 +164,9 @@ jobs:
           ADMOB_APP_ID = "ca-app-pub-7707232760128003~5457388842"
           FIREBASE_BOM = "33.7.0"
           GOOGLE_SERVICES_VER = "4.4.2"
+          run_num = int(os.environ.get("GITHUB_RUN_NUM", "1") or "1")
+          VERSION_CODE = max(2, 100 + run_num)
+          VERSION_NAME = f"1.0.{run_num}"
           has_gs = False
           web_client_id = ""
 
@@ -188,7 +193,7 @@ jobs:
               except Exception as e:
                   print(f"WARNING: Invalid google-services.json: {e}")
 
-          # 1. Patch AndroidManifest.xml cleanly via ElementTree (INTERNET, ACCESS_NETWORK_STATE, HTTPS-only, landscape, AdMob App ID)
+          # 1. Patch AndroidManifest.xml cleanly via ElementTree (universal compatibility: Android 6-16, phones/tablets/foldables, HTTPS-only, AdMob App ID)
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           if os.path.exists(manifest_path):
               ns = "http://schemas.android.com/apk/res/android"
@@ -204,13 +209,36 @@ jobs:
                       perm = ET.Element("uses-permission")
                       perm.set(f"{{{ns}}}name", needed_perm)
                       root.append(perm)
+              # Support all screen sizes & densities (phones, small screens, foldables, tablets)
+              supports = root.find("supports-screens")
+              if supports is None:
+                  supports = ET.Element("supports-screens")
+                  root.append(supports)
+              for attr in ("smallScreens", "normalScreens", "largeScreens", "xlargeScreens", "anyDensity"):
+                  supports.set(f"{{{ns}}}{attr}", "true")
+              # Mark optional hardware features non-required so no device is filtered out
+              for feat_name in ("android.hardware.touchscreen", "android.hardware.screen.landscape", "android.hardware.wifi"):
+                  feat = next(
+                      (el for el in root.findall("uses-feature") if el.get(f"{{{ns}}}name") == feat_name),
+                      None,
+                  )
+                  if feat is None:
+                      feat = ET.Element("uses-feature")
+                      feat.set(f"{{{ns}}}name", feat_name)
+                      root.append(feat)
+                  feat.set(f"{{{ns}}}required", "false")
               app = root.find("application")
               if app is not None:
                   app.set(f"{{{ns}}}allowBackup", "false")
                   app.set(f"{{{ns}}}usesCleartextTraffic", "false")
+                  app.set(f"{{{ns}}}extractNativeLibs", "true")
+                  app.set(f"{{{ns}}}largeHeap", "true")
+                  app.set(f"{{{ns}}}testOnly", "false")
                   for act in app.findall("activity"):
-                      if act.get(f"{{{ns}}}name") == ".MainActivity":
+                      act_name = act.get(f"{{{ns}}}name") or ""
+                      if act_name == ".MainActivity" or act_name.endswith(".MainActivity"):
                           act.set(f"{{{ns}}}screenOrientation", "sensorLandscape")
+                          act.set(f"{{{ns}}}exported", "true")
                   admob_meta = next(
                       (
                           el for el in app.findall("meta-data")
@@ -227,7 +255,7 @@ jobs:
                       admob_meta.set(f"{{{ns}}}value", "@string/admob_app_id")
               tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
               ET.parse(manifest_path)
-              print("Validated AndroidManifest.xml successfully (HTTPS-only, allowBackup=false, AdMob APPLICATION_ID).")
+              print("Validated AndroidManifest.xml (universal screens, exported=true, testOnly=false, extractNativeLibs=true, HTTPS-only, AdMob App ID).")
 
           # 2. Ensure default_web_client_id & admob_app_id in strings.xml
           strings_path = "android/app/src/main/res/values/strings.xml"
@@ -315,6 +343,8 @@ jobs:
                   f'applicationId "{APP_ID}"',
                   ag,
               )
+              ag = re.sub(r"versionCode\s+\d+", f"versionCode {VERSION_CODE}", ag)
+              ag = re.sub(r"""versionName\s+['"][^'"]+['"]""", f'versionName "{VERSION_NAME}"', ag)
               if has_gs:
                   if "firebase-bom" not in ag and "dependencies {" in ag:
                       fb_deps = (
@@ -327,8 +357,59 @@ jobs:
                       ag = ag.replace("dependencies {", fb_deps, 1)
                   if "com.google.gms.google-services" not in ag:
                       ag += "\napply plugin: 'com.google.gms.google-services'\n"
+              if "gimbleUniversalConfig" not in ag:
+                  ag += f"""
+          // gimbleUniversalConfig — universal ABI, V1+V2+V3 signing & safe release defaults
+          android {{
+              defaultConfig {{
+                  versionCode {VERSION_CODE}
+                  versionName "{VERSION_NAME}"
+                  ndk {{
+                      abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
+                  }}
+              }}
+              splits {{
+                  abi {{
+                      enable false
+                  }}
+                  density {{
+                      enable false
+                  }}
+              }}
+              packaging {{
+                  jniLibs {{
+                      useLegacyPackaging = true
+                  }}
+              }}
+              signingConfigs {{
+                  gimbleRelease {{
+                      if (System.getenv("SIGN_KEYSTORE_PATH")) {{
+                          storeFile file(System.getenv("SIGN_KEYSTORE_PATH"))
+                          storePassword System.getenv("SIGN_STORE_PASS")
+                          keyAlias System.getenv("SIGN_KEY_ALIAS")
+                          keyPassword System.getenv("SIGN_KEY_PASS")
+                      }}
+                      enableV1Signing true
+                      enableV2Signing true
+                      enableV3Signing true
+                  }}
+              }}
+              buildTypes {{
+                  release {{
+                      minifyEnabled false
+                      shrinkResources false
+                      if (System.getenv("SIGN_KEYSTORE_PATH")) {{
+                          signingConfig signingConfigs.gimbleRelease
+                      }}
+                  }}
+                  debug {{
+                      signingConfig signingConfigs.debug
+                  }}
+              }}
+          }}
+          """
               open(app_groovy, "w", encoding="utf-8").write(ag)
-              print("Updated android/app/build.gradle (Groovy) with package & Firebase.")
+              print(f"Updated android/app/build.gradle (Groovy) — universal ABIs, V1+V2+V3 signing, versionCode={VERSION_CODE}, versionName={VERSION_NAME}.")
 
           # 7. Patch App build.gradle.kts (Kotlin DSL)
           app_kts = "android/app/build.gradle.kts"
@@ -339,6 +420,8 @@ jobs:
                   f'applicationId = "{APP_ID}"',
                   ak,
               )
+              ak = re.sub(r"versionCode\s*=\s*\d+", f"versionCode = {VERSION_CODE}", ak)
+              ak = re.sub(r'versionName\s*=\s*"[^"]+"', f'versionName = "{VERSION_NAME}"', ak)
               if has_gs:
                   if "com.google.gms.google-services" not in ak and "plugins {" in ak:
                       ak = ak.replace(
@@ -355,8 +438,57 @@ jobs:
                           f'    implementation("com.google.firebase:firebase-firestore")'
                       )
                       ak = ak.replace("dependencies {", fb_deps_kts, 1)
+              if "gimbleUniversalConfig" not in ak:
+                  ak += f"""
+          // gimbleUniversalConfig — universal ABI, V1+V2+V3 signing & safe release defaults
+          android {{
+              defaultConfig {{
+                  versionCode = {VERSION_CODE}
+                  versionName = "{VERSION_NAME}"
+                  ndk {{
+                      abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+                  }}
+              }}
+              splits {{
+                  abi {{
+                      isEnable = false
+                  }}
+                  density {{
+                      isEnable = false
+                  }}
+              }}
+              packaging {{
+                  jniLibs {{
+                      useLegacyPackaging = true
+                  }}
+              }}
+              signingConfigs {{
+                  create("gimbleRelease") {{
+                      val ksPath = System.getenv("SIGN_KEYSTORE_PATH")
+                      if (!ksPath.isNullOrBlank()) {{
+                          storeFile = file(ksPath)
+                          storePassword = System.getenv("SIGN_STORE_PASS")
+                          keyAlias = System.getenv("SIGN_KEY_ALIAS")
+                          keyPassword = System.getenv("SIGN_KEY_PASS")
+                      }}
+                      enableV1Signing = true
+                      enableV2Signing = true
+                      enableV3Signing = true
+                  }}
+              }}
+              buildTypes {{
+                  getByName("release") {{
+                      isMinifyEnabled = false
+                      isShrinkResources = false
+                      if (!System.getenv("SIGN_KEYSTORE_PATH").isNullOrBlank()) {{
+                          signingConfig = signingConfigs.getByName("gimbleRelease")
+                      }}
+                  }}
+              }}
+          }}
+          """
               open(app_kts, "w", encoding="utf-8").write(ak)
-              print("Updated android/app/build.gradle.kts (Kotlin DSL) with package & Firebase.")
+              print(f"Updated android/app/build.gradle.kts (Kotlin DSL) — universal ABIs, V1+V2+V3 signing, versionCode={VERSION_CODE}, versionName={VERSION_NAME}.")
           PYEOF
 
       - name: Configure keystore and print SHA-1 / SHA-256 fingerprints
@@ -439,7 +571,7 @@ jobs:
             fi
           fi
 
-      - name: Build Android APK
+      - name: Build Universal Android APK (V1+V2+V3 signed)
         working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -447,6 +579,8 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
+          rm -rf app/build/outputs/apk ../output-apk
+          mkdir -p ../output-apk
           CLEAN_PASS=$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
           CLEAN_ALIAS=$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
           CLEAN_KEY_PASS=$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
@@ -454,18 +588,63 @@ jobs:
             CLEAN_KEY_PASS="$CLEAN_PASS"
           fi
           if [ "$BUILD_TYPE" = "release" ]; then
+            export SIGN_KEYSTORE_PATH="$(pwd)/app/release.keystore"
+            export SIGN_STORE_PASS="$CLEAN_PASS"
+            export SIGN_KEY_ALIAS="$CLEAN_ALIAS"
+            export SIGN_KEY_PASS="$CLEAN_KEY_PASS"
             ./gradlew assembleRelease \
               -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
               -Pandroid.injected.signing.store.password="$CLEAN_PASS" \
               -Pandroid.injected.signing.key.alias="$CLEAN_ALIAS" \
               -Pandroid.injected.signing.key.password="$CLEAN_KEY_PASS"
+            BUILT_APK=$(find app/build/outputs/apk/release -name "*.apk" ! -name "*unsigned*" | head -n 1 || true)
           else
             ./gradlew assembleDebug
+            BUILT_APK=$(find app/build/outputs/apk/debug -name "*.apk" ! -name "*unsigned*" | head -n 1 || true)
           fi
 
-      - name: Upload APK artifact
+          if [ -z "$BUILT_APK" ] || [ ! -f "$BUILT_APK" ]; then
+            echo "::error title=Signed APK Missing::No signed APK was found! Check build outputs:"
+            find app/build/outputs/apk -type f || true
+            exit 1
+          fi
+
+          cp "$BUILT_APK" ../output-apk/GimblePlay-universal.apk
+          echo "Packaged universal APK: output-apk/GimblePlay-universal.apk ($(du -h ../output-apk/GimblePlay-universal.apk | cut -f1))"
+
+          # Verify signature schemes (V1 + V2 + V3) & alignment using Android build-tools
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS_DIR=$(ls -1d "$SDK_DIR"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
+            echo "Verifying APK signatures with $BUILD_TOOLS_DIR/apksigner..."
+            VERIFY_OUT=$("$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs ../output-apk/GimblePlay-universal.apk)
+            echo "$VERIFY_OUT"
+            if ! echo "$VERIFY_OUT" | grep -qi "Verified using v1 scheme.*true"; then
+              echo "::warning title=V1 Signature Missing::Older Android 6.0 devices require V1 signing; attempting apksigner re-sign..."
+              if [ "$BUILD_TYPE" = "release" ]; then
+                "$BUILD_TOOLS_DIR/apksigner" sign \
+                  --ks "$(pwd)/app/release.keystore" \
+                  --ks-pass "pass:$CLEAN_PASS" \
+                  --ks-key-alias "$CLEAN_ALIAS" \
+                  --key-pass "pass:$CLEAN_KEY_PASS" \
+                  --v1-signing-enabled true \
+                  --v2-signing-enabled true \
+                  --v3-signing-enabled true \
+                  ../output-apk/GimblePlay-universal.apk
+              fi
+            fi
+            "$BUILD_TOOLS_DIR/apksigner" verify --verbose ../output-apk/GimblePlay-universal.apk
+          else
+            echo "WARNING: apksigner not found in $SDK_DIR/build-tools"
+          fi
+          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
+            echo "APK Badging (package, version, SDKs, ABIs):"
+            "$BUILD_TOOLS_DIR/aapt2" dump badging ../output-apk/GimblePlay-universal.apk | grep -E "package:|sdkVersion:|targetSdkVersion:|native-code:|supports-screens:" || true
+          fi
+
+      - name: Upload Universal APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: GimblePlay-APK
-          path: android/app/build/outputs/apk/**/*.apk
+          path: output-apk/GimblePlay-universal.apk
           if-no-files-found: error
