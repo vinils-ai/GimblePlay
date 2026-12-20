@@ -70,7 +70,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
           echo "Using Android SDK at $SDK_DIR"
 
-      - name: Write capacitor.config.json (com.gimbleplay.vinils + native Google Sign-In)
+      - name: Write capacitor.config.json (com.gimbleplay.vinils + native Google Sign-In + AdMob)
         run: |
           cat > capacitor.config.json <<'EOF'
           {
@@ -87,11 +87,12 @@ jobs:
               "FirebaseAuthentication": {
                 "skipNativeAuth": true,
                 "providers": ["google.com"]
-              }
+              },
+              "AdMob": {}
             }
           }
           EOF
-          echo "Configured capacitor.config.json with FirebaseAuthentication (google.com)."
+          echo "Configured capacitor.config.json with FirebaseAuthentication (google.com) & AdMob."
 
       - name: Install web dependencies
         run: npm install --legacy-peer-deps
@@ -102,8 +103,8 @@ jobs:
           VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL || 'https://ais-pre-hv3bqlhpzoqwxbwgldkq4i-999156307564.asia-southeast1.run.app' }}
         run: npm run build
 
-      - name: Install Capacitor & native Firebase Auth packages
-        run: npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor-firebase/authentication@7
+      - name: Install Capacitor, native Firebase Auth & AdMob packages
+        run: npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor-firebase/authentication@7 @capacitor-community/admob@7
 
       - name: Create or update Android project (com.gimbleplay.vinils)
         run: |
@@ -119,6 +120,10 @@ jobs:
           cat android/app/src/main/assets/capacitor.plugins.json
           if ! grep -q "FirebaseAuthentication" android/app/src/main/assets/capacitor.plugins.json; then
             echo "::error title=Plugin Not Registered::FirebaseAuthentication was not registered by npx cap sync android!"
+            exit 1
+          fi
+          if ! grep -q '"AdMob"' android/app/src/main/assets/capacitor.plugins.json; then
+            echo "::error title=AdMob Plugin Not Registered::AdMob was not registered by npx cap sync android!"
             exit 1
           fi
 
@@ -153,6 +158,7 @@ jobs:
           import json, os, re, xml.etree.ElementTree as ET
 
           APP_ID = "com.gimbleplay.vinils"
+          ADMOB_APP_ID = "ca-app-pub-7707232760128003~5457388842"
           FIREBASE_BOM = "33.7.0"
           GOOGLE_SERVICES_VER = "4.4.2"
           has_gs = False
@@ -181,46 +187,72 @@ jobs:
               except Exception as e:
                   print(f"WARNING: Invalid google-services.json: {e}")
 
-          # 1. Patch AndroidManifest.xml cleanly via ElementTree
+          # 1. Patch AndroidManifest.xml cleanly via ElementTree (INTERNET, ACCESS_NETWORK_STATE, HTTPS-only, landscape, AdMob App ID)
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           if os.path.exists(manifest_path):
               ns = "http://schemas.android.com/apk/res/android"
               ET.register_namespace("android", ns)
               tree = ET.parse(manifest_path)
               root = tree.getroot()
-              has_internet = any(
-                  el.tag == "uses-permission" and el.get(f"{{{ns}}}name") == "android.permission.INTERNET"
-                  for el in root
-              )
-              if not has_internet:
-                  perm = ET.Element("uses-permission")
-                  perm.set(f"{{{ns}}}name", "android.permission.INTERNET")
-                  root.append(perm)
+              for needed_perm in ("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"):
+                  has_perm = any(
+                      el.tag == "uses-permission" and el.get(f"{{{ns}}}name") == needed_perm
+                      for el in root
+                  )
+                  if not has_perm:
+                      perm = ET.Element("uses-permission")
+                      perm.set(f"{{{ns}}}name", needed_perm)
+                      root.append(perm)
               app = root.find("application")
               if app is not None:
+                  app.set(f"{{{ns}}}allowBackup", "false")
+                  app.set(f"{{{ns}}}usesCleartextTraffic", "false")
                   for act in app.findall("activity"):
                       if act.get(f"{{{ns}}}name") == ".MainActivity":
                           act.set(f"{{{ns}}}screenOrientation", "sensorLandscape")
+                  admob_meta = next(
+                      (
+                          el for el in app.findall("meta-data")
+                          if el.get(f"{{{ns}}}name") == "com.google.android.gms.ads.APPLICATION_ID"
+                      ),
+                      None,
+                  )
+                  if admob_meta is None:
+                      admob_meta = ET.Element("meta-data")
+                      admob_meta.set(f"{{{ns}}}name", "com.google.android.gms.ads.APPLICATION_ID")
+                      admob_meta.set(f"{{{ns}}}value", "@string/admob_app_id")
+                      app.append(admob_meta)
+                  else:
+                      admob_meta.set(f"{{{ns}}}value", "@string/admob_app_id")
               tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
               ET.parse(manifest_path)
-              print("Validated AndroidManifest.xml successfully.")
+              print("Validated AndroidManifest.xml successfully (HTTPS-only, allowBackup=false, AdMob APPLICATION_ID).")
 
-          # 2. Ensure default_web_client_id in strings.xml for native Google Sign-In
+          # 2. Ensure default_web_client_id & admob_app_id in strings.xml
           strings_path = "android/app/src/main/res/values/strings.xml"
-          if web_client_id and os.path.exists(strings_path):
+          if os.path.exists(strings_path):
               tree = ET.parse(strings_path)
               root = tree.getroot()
-              existing_el = next((el for el in root.findall("string") if el.get("name") == "default_web_client_id"), None)
-              if existing_el is None:
+              if web_client_id:
+                  existing_el = next((el for el in root.findall("string") if el.get("name") == "default_web_client_id"), None)
+                  if existing_el is None:
+                      el = ET.Element("string")
+                      el.set("name", "default_web_client_id")
+                      el.text = web_client_id
+                      root.append(el)
+                  else:
+                      existing_el.text = web_client_id
+              admob_str = next((el for el in root.findall("string") if el.get("name") == "admob_app_id"), None)
+              if admob_str is None:
                   el = ET.Element("string")
-                  el.set("name", "default_web_client_id")
-                  el.text = web_client_id
+                  el.set("name", "admob_app_id")
+                  el.text = ADMOB_APP_ID
                   root.append(el)
               else:
-                  existing_el.text = web_client_id
+                  admob_str.text = ADMOB_APP_ID
               tree.write(strings_path, encoding="utf-8", xml_declaration=True)
               ET.parse(strings_path)
-              print("Updated strings.xml with default_web_client_id.")
+              print("Updated strings.xml with default_web_client_id and admob_app_id.")
 
           # 3. Ensure minSdkVersion >= 23 and rgcfaIncludeGoogle = true for native Google Sign-In
           vars_gradle = "android/variables.gradle"
