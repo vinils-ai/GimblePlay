@@ -111,6 +111,10 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+          if [ -f "android/app/src/main/assets/capacitor.plugins.json" ]; then
+            echo "Registered Capacitor plugins:"
+            cat android/app/src/main/assets/capacitor.plugins.json
+          fi
 
       - name: Place google-services.json into android/app/
         env:
