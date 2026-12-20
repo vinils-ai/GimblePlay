@@ -310,13 +310,31 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           mkdir -p ~/.android
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
-            KEYSTORE_PATH="android/app/release.keystore"
-            STORE_PASS="$ANDROID_KEYSTORE_PASSWORD"
-            ALIAS="$ANDROID_KEY_ALIAS"
-            echo "BUILD_TYPE=release" >> $GITHUB_ENV
+          CLEAN_PASS=$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          CLEAN_ALIAS=$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          CLEAN_KEY_PASS=$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          if [ -z "$CLEAN_KEY_PASS" ]; then
+            CLEAN_KEY_PASS="$CLEAN_PASS"
+          fi
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$CLEAN_PASS" ] && [ -n "$CLEAN_ALIAS" ]; then
             echo "Using release keystore from GitHub Secrets."
+            if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/release.keystore 2> /tmp/decode_err.txt; then
+              echo "::error title=Invalid ANDROID_KEYSTORE_BASE64::Could not decode base64 secret! Make sure you copied only the raw base64 string (no 'BASE64:' label)."
+              cat /tmp/decode_err.txt
+              exit 1
+            fi
+            KS_SIZE=$(wc -c < android/app/release.keystore)
+            echo "Decoded keystore size: ${KS_SIZE} bytes"
+            if [ "$KS_SIZE" -lt 100 ]; then
+              echo "::error title=Keystore Too Small::Decoded android/app/release.keystore is only ${KS_SIZE} bytes. Please re-copy the full BASE64 line into ANDROID_KEYSTORE_BASE64."
+              exit 1
+            fi
+            KEYSTORE_PATH="android/app/release.keystore"
+            STORE_PASS="$CLEAN_PASS"
+            ALIAS="$CLEAN_ALIAS"
+            BUILD_TYPE="release"
+            echo "BUILD_TYPE=release" >> "$GITHUB_ENV"
           else
             if [ ! -f ~/.android/debug.keystore ]; then
               keytool -genkey -v -keystore ~/.android/debug.keystore \
@@ -327,13 +345,19 @@ jobs:
             KEYSTORE_PATH="$HOME/.android/debug.keystore"
             STORE_PASS="android"
             ALIAS="androiddebugkey"
-            echo "BUILD_TYPE=debug" >> $GITHUB_ENV
+            BUILD_TYPE="debug"
+            echo "BUILD_TYPE=debug" >> "$GITHUB_ENV"
             echo "Using debug keystore (add ANDROID_KEYSTORE_BASE64 secrets for a signed release APK)."
           fi
 
-          KEY_INFO=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASS" -alias "$ALIAS")
-          SHA1_LINE=$(echo "$KEY_INFO" | grep "SHA1:" | head -n 1 | xargs)
-          SHA256_LINE=$(echo "$KEY_INFO" | grep "SHA256:" | head -n 1 | xargs)
+          echo "Reading fingerprints from keystore..."
+          if ! KEY_INFO=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASS" -alias "$ALIAS" 2>&1); then
+            echo "::error title=Keytool Failed::Could not open keystore with the provided password/alias."
+            echo "$KEY_INFO"
+            exit 1
+          fi
+          SHA1_LINE=$(echo "$KEY_INFO" | grep "SHA1:" | head -n 1 | xargs || true)
+          SHA256_LINE=$(echo "$KEY_INFO" | grep "SHA256:" | head -n 1 | xargs || true)
           echo "============================================================"
           echo "$SHA1_LINE"
           echo "$SHA256_LINE"
@@ -351,7 +375,7 @@ jobs:
 
           if [ -f "android/app/google-services.json" ]; then
             RAW_SHA1=$(echo "$SHA1_LINE" | sed 's/.*SHA1:[[:space:]]*//' | tr -d ':' | tr 'A-F' 'a-f')
-            if grep -qi "$RAW_SHA1" android/app/google-services.json; then
+            if [ -n "$RAW_SHA1" ] && grep -qi "$RAW_SHA1" android/app/google-services.json; then
               echo "::notice title=Firebase SHA-1 Match::Keystore SHA-1 MATCHES google-services.json! Native Google Sign-In is ready."
             else
               echo "::warning title=SHA-1 Mismatch::Keystore SHA-1 ($RAW_SHA1) was not found inside google-services.json. Double-check your ANDROID_KEYSTORE_BASE64 secret or Firebase fingerprints."
@@ -366,12 +390,18 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
+          CLEAN_PASS=$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          CLEAN_ALIAS=$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          CLEAN_KEY_PASS=$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          if [ -z "$CLEAN_KEY_PASS" ]; then
+            CLEAN_KEY_PASS="$CLEAN_PASS"
+          fi
           if [ "$BUILD_TYPE" = "release" ]; then
             ./gradlew assembleRelease \
               -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
-              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+              -Pandroid.injected.signing.store.password="$CLEAN_PASS" \
+              -Pandroid.injected.signing.key.alias="$CLEAN_ALIAS" \
+              -Pandroid.injected.signing.key.password="$CLEAN_KEY_PASS"
           else
             ./gradlew assembleDebug
           fi
