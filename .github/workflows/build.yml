@@ -122,12 +122,15 @@ jobs:
           elif [ -f "google-services.json" ]; then
             cp google-services.json android/app/google-services.json
             echo "Copied google-services.json from repository root."
+          elif [ -f "public/assets/aistudio/google-services_49a329b8.json" ]; then
+            cp public/assets/aistudio/google-services_49a329b8.json android/app/google-services.json
+            echo "Copied latest google-services.json (with new SHA-1) from uploaded attachment."
           elif [ -f "public/assets/aistudio/google-services__1__32b134d5.json" ]; then
             cp public/assets/aistudio/google-services__1__32b134d5.json android/app/google-services.json
-            echo "Copied updated google-services.json (with SHA-1) from uploaded attachment."
+            echo "Copied previous google-services.json from uploaded attachment."
           elif [ -f "public/assets/aistudio/google-services_e6e02269.json" ]; then
             cp public/assets/aistudio/google-services_e6e02269.json android/app/google-services.json
-            echo "Copied google-services.json from previous uploaded attachment."
+            echo "Copied older google-services.json from uploaded attachment."
           elif [ -f "android/app/google-services.json" ]; then
             echo "Using existing android/app/google-services.json."
           else
