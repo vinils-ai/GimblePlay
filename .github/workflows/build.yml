@@ -122,7 +122,7 @@ jobs:
             echo "::error title=Plugin Not Registered::FirebaseAuthentication was not registered by npx cap sync android!"
             exit 1
           fi
-          if ! grep -q '"AdMob"' android/app/src/main/assets/capacitor.plugins.json; then
+          if ! grep -q "com.getcapacitor.community.admob.AdMob" android/app/src/main/assets/capacitor.plugins.json; then
             echo "::error title=AdMob Plugin Not Registered::AdMob was not registered by npx cap sync android!"
             exit 1
           fi
