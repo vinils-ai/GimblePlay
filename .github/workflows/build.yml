@@ -70,10 +70,9 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
           echo "Using Android SDK at $SDK_DIR"
 
-      - name: Ensure capacitor.config.json exists
+      - name: Write capacitor.config.json (com.gimbleplay.vinils + native Google Sign-In)
         run: |
-          if [ ! -f "capacitor.config.json" ]; then
-            cat > capacitor.config.json <<'EOF'
+          cat > capacitor.config.json <<'EOF'
           {
             "appId": "com.gimbleplay.vinils",
             "appName": "GimblePlay",
@@ -83,11 +82,16 @@ jobs:
             },
             "android": {
               "allowMixedContent": false
+            },
+            "plugins": {
+              "FirebaseAuthentication": {
+                "skipNativeAuth": true,
+                "providers": ["google.com"]
+              }
             }
           }
           EOF
-            echo "Created capacitor.config.json for com.gimbleplay.vinils"
-          fi
+          echo "Configured capacitor.config.json with FirebaseAuthentication (google.com)."
 
       - name: Install web dependencies
         run: npm install --legacy-peer-deps
@@ -98,8 +102,8 @@ jobs:
           VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL || 'https://ais-pre-hv3bqlhpzoqwxbwgldkq4i-999156307564.asia-southeast1.run.app' }}
         run: npm run build
 
-      - name: Install Capacitor packages
-        run: npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+      - name: Install Capacitor & native Firebase Auth packages
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor-firebase/authentication@7
 
       - name: Create or update Android project (com.gimbleplay.vinils)
         run: |
@@ -127,7 +131,7 @@ jobs:
             echo "WARNING: google-services.json not found — continuing without native Firebase Gradle plugin."
           fi
 
-      - name: Configure package name, INTERNET permission, landscape & Firebase (Groovy + Kotlin DSL)
+      - name: Configure package name, INTERNET, landscape, strings.xml & Firebase (Groovy + Kotlin DSL)
         run: |
           python3 - << 'PYEOF'
           import json, os, re, xml.etree.ElementTree as ET
@@ -136,19 +140,28 @@ jobs:
           FIREBASE_BOM = "33.7.0"
           GOOGLE_SERVICES_VER = "4.4.2"
           has_gs = False
+          web_client_id = ""
 
           gs_path = "android/app/google-services.json"
           if os.path.exists(gs_path):
               try:
                   gs_data = json.load(open(gs_path, "r", encoding="utf-8"))
+                  clients = gs_data.get("client", [])
                   pkgs = [
                       c.get("client_info", {}).get("android_client_info", {}).get("package_name")
-                      for c in gs_data.get("client", [])
+                      for c in clients
                   ]
                   has_gs = APP_ID in pkgs
-                  print(f"google-services.json project={gs_data.get('project_info', {}).get('project_id')} packages={pkgs}")
-                  if not has_gs:
-                      print(f"WARNING: {APP_ID} not found in google-services.json clients!")
+                  for c in clients:
+                      if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == APP_ID:
+                          oauth = c.get("oauth_client", [])
+                          has_sha1 = any(o.get("client_type") == 1 for o in oauth)
+                          for o in oauth:
+                              if o.get("client_type") == 3 and o.get("client_id"):
+                                  web_client_id = o["client_id"]
+                          if not has_sha1:
+                              print("WARNING: No SHA-1 (client_type: 1) found for com.gimbleplay.vinils in google-services.json! Re-download it after adding SHA-1 in Firebase Console.")
+                  print(f"google-services.json project={gs_data.get('project_info', {}).get('project_id')} packages={pkgs} web_client_id={'OK' if web_client_id else 'MISSING'}")
               except Exception as e:
                   print(f"WARNING: Invalid google-services.json: {e}")
 
@@ -176,7 +189,35 @@ jobs:
               ET.parse(manifest_path)
               print("Validated AndroidManifest.xml successfully.")
 
-          # 2. Patch Root build.gradle (Groovy)
+          # 2. Ensure default_web_client_id in strings.xml for native Google Sign-In
+          strings_path = "android/app/src/main/res/values/strings.xml"
+          if web_client_id and os.path.exists(strings_path):
+              tree = ET.parse(strings_path)
+              root = tree.getroot()
+              existing_el = next((el for el in root.findall("string") if el.get("name") == "default_web_client_id"), None)
+              if existing_el is None:
+                  el = ET.Element("string")
+                  el.set("name", "default_web_client_id")
+                  el.text = web_client_id
+                  root.append(el)
+              else:
+                  existing_el.text = web_client_id
+              tree.write(strings_path, encoding="utf-8", xml_declaration=True)
+              ET.parse(strings_path)
+              print("Updated strings.xml with default_web_client_id.")
+
+          # 3. Ensure minSdkVersion >= 23 for Firebase Credential Manager
+          vars_gradle = "android/variables.gradle"
+          if os.path.exists(vars_gradle):
+              vg = open(vars_gradle, "r", encoding="utf-8").read()
+              vg = re.sub(
+                  r"minSdkVersion\s*=\s*(\d+)",
+                  lambda m: f"minSdkVersion = {max(23, int(m.group(1)))}",
+                  vg,
+              )
+              open(vars_gradle, "w", encoding="utf-8").write(vg)
+
+          # 4. Patch Root build.gradle (Groovy)
           root_groovy = "android/build.gradle"
           if os.path.exists(root_groovy):
               rg = open(root_groovy, "r", encoding="utf-8").read()
@@ -189,7 +230,7 @@ jobs:
                   open(root_groovy, "w", encoding="utf-8").write(rg)
                   print("Added google-services classpath to android/build.gradle (Groovy).")
 
-          # 3. Patch Root build.gradle.kts (Kotlin DSL)
+          # 5. Patch Root build.gradle.kts (Kotlin DSL)
           root_kts = "android/build.gradle.kts"
           if os.path.exists(root_kts):
               rk = open(root_kts, "r", encoding="utf-8").read()
@@ -205,7 +246,7 @@ jobs:
                   open(root_kts, "w", encoding="utf-8").write(rk)
                   print("Added google-services plugin to android/build.gradle.kts (Kotlin DSL).")
 
-          # 4. Patch App build.gradle (Groovy)
+          # 6. Patch App build.gradle (Groovy)
           app_groovy = "android/app/build.gradle"
           if os.path.exists(app_groovy):
               ag = open(app_groovy, "r", encoding="utf-8").read()
@@ -229,7 +270,7 @@ jobs:
               open(app_groovy, "w", encoding="utf-8").write(ag)
               print("Updated android/app/build.gradle (Groovy) with package & Firebase.")
 
-          # 5. Patch App build.gradle.kts (Kotlin DSL)
+          # 7. Patch App build.gradle.kts (Kotlin DSL)
           app_kts = "android/app/build.gradle.kts"
           if os.path.exists(app_kts):
               ak = open(app_kts, "r", encoding="utf-8").read()
