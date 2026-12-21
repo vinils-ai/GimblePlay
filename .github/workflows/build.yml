@@ -70,11 +70,11 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
           echo "Using Android SDK at $SDK_DIR"
 
-      - name: Write capacitor.config.json (com.gimbleplay.vinils + native Google Sign-In + AdMob)
+      - name: Write capacitor.config.json (com.vicreate.dinorun + native Google Sign-In + AdMob)
         run: |
           cat > capacitor.config.json <<'EOF'
           {
-            "appId": "com.gimbleplay.vinils",
+            "appId": "com.vicreate.dinorun",
             "appName": "GimblePlay",
             "webDir": "dist",
             "server": {
@@ -107,7 +107,7 @@ jobs:
       - name: Install Capacitor, native Firebase Auth & AdMob packages
         run: npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor-firebase/authentication@7 @capacitor-community/admob@7
 
-      - name: Create or update Android project (com.gimbleplay.vinils)
+      - name: Create or update Android project (com.vicreate.dinorun)
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
@@ -128,6 +128,104 @@ jobs:
             exit 1
           fi
 
+      - name: Apply GimblePlay launcher icon & Vinils splash screen to Android
+        run: |
+          if [ -f "public/assets/aistudio/logo_2f7523ab.png" ] || [ -f "public/assets/aistudio/splash2_ffd48f62.png" ]; then
+            python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+            python3 - << 'PYEOF'
+          import os
+          from PIL import Image, ImageDraw
+
+          RES = "android/app/src/main/res"
+          LOGO_PATH = "public/assets/aistudio/logo_2f7523ab.png"
+          SPLASH_PATH = "public/assets/aistudio/splash2_ffd48f62.png"
+          LOGO_BG = (2, 85, 246)
+          SPLASH_BG = (13, 11, 10)
+
+          if os.path.exists(LOGO_PATH):
+              logo = Image.open(LOGO_PATH).convert("RGBA")
+              # Standard & round launcher icons
+              densities = {
+                  "mipmap-mdpi": (48, 108),
+                  "mipmap-hdpi": (72, 162),
+                  "mipmap-xhdpi": (96, 216),
+                  "mipmap-xxhdpi": (144, 324),
+                  "mipmap-xxxhdpi": (192, 432),
+              }
+              for folder, (legacy_sz, fg_sz) in densities.items():
+                  out_dir = os.path.join(RES, folder)
+                  os.makedirs(out_dir, exist_ok=True)
+                  # Square legacy icon
+                  sq = logo.resize((legacy_sz, legacy_sz), Image.Resampling.LANCZOS)
+                  sq.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
+                  # Round legacy icon
+                  mask = Image.new("L", (legacy_sz, legacy_sz), 0)
+                  ImageDraw.Draw(mask).ellipse((0, 0, legacy_sz - 1, legacy_sz - 1), fill=255)
+                  rnd = Image.new("RGBA", (legacy_sz, legacy_sz), (0, 0, 0, 0))
+                  rnd.paste(sq, (0, 0), mask)
+                  rnd.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
+                  # Adaptive icon foreground (centered inside safe zone with blue padding)
+                  fg = Image.new("RGBA", (fg_sz, fg_sz), (*LOGO_BG, 255))
+                  inner_sz = int(fg_sz * 0.72)
+                  inner = logo.resize((inner_sz, inner_sz), Image.Resampling.LANCZOS)
+                  offset = (fg_sz - inner_sz) // 2
+                  fg.paste(inner, (offset, offset), inner)
+                  fg.save(os.path.join(out_dir, "ic_launcher_foreground.png"), "PNG")
+              # Adaptive icon XML + background color
+              vals_dir = os.path.join(RES, "values")
+              os.makedirs(vals_dir, exist_ok=True)
+              with open(os.path.join(vals_dir, "ic_launcher_background.xml"), "w", encoding="utf-8") as f:
+                  f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0255F6</color>\n</resources>\n')
+              anydpi_dir = os.path.join(RES, "mipmap-anydpi-v26")
+              os.makedirs(anydpi_dir, exist_ok=True)
+              adaptive_xml = (
+                  '<?xml version="1.0" encoding="utf-8"?>\n'
+                  '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                  '    <background android:drawable="@color/ic_launcher_background"/>\n'
+                  '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+                  '</adaptive-icon>\n'
+              )
+              for fn in ("ic_launcher.xml", "ic_launcher_round.xml"):
+                  with open(os.path.join(anydpi_dir, fn), "w", encoding="utf-8") as f:
+                      f.write(adaptive_xml)
+              print("Applied GimblePlay launcher icons (mdpi..xxxhdpi + adaptive icons).")
+
+          if os.path.exists(SPLASH_PATH):
+              splash = Image.open(SPLASH_PATH).convert("RGB")
+
+              def make_splash(w, h):
+                  canvas = Image.new("RGB", (w, h), SPLASH_BG)
+                  scale = min(w / splash.width, h / splash.height)
+                  nw = max(1, int(splash.width * scale))
+                  nh = max(1, int(splash.height * scale))
+                  resized = splash.resize((nw, nh), Image.Resampling.LANCZOS)
+                  canvas.paste(resized, ((w - nw) // 2, (h - nh) // 2))
+                  return canvas
+
+              splash_targets = {
+                  "drawable": (1280, 720),
+                  "drawable-land-mdpi": (480, 320),
+                  "drawable-land-hdpi": (800, 480),
+                  "drawable-land-xhdpi": (1280, 720),
+                  "drawable-land-xxhdpi": (1600, 960),
+                  "drawable-land-xxxhdpi": (1920, 1280),
+                  "drawable-port-mdpi": (320, 480),
+                  "drawable-port-hdpi": (480, 800),
+                  "drawable-port-xhdpi": (720, 1280),
+                  "drawable-port-xxhdpi": (960, 1600),
+                  "drawable-port-xxxhdpi": (1280, 1920),
+              }
+              for folder, (tw, th) in splash_targets.items():
+                  out_dir = os.path.join(RES, folder)
+                  os.makedirs(out_dir, exist_ok=True)
+                  make_splash(tw, th).save(os.path.join(out_dir, "splash.png"), "PNG")
+              print("Applied Vinils native splash screens across all drawable densities.")
+          PYEOF
+          else
+            echo "WARNING: Custom logo/splash assets not found — keeping defaults."
+          fi
+
+
       - name: Place google-services.json into android/app/
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -138,9 +236,12 @@ jobs:
           elif [ -f "google-services.json" ]; then
             cp google-services.json android/app/google-services.json
             echo "Copied google-services.json from repository root."
+          elif [ -f "public/assets/aistudio/google-services_1646c75f.json" ]; then
+            cp public/assets/aistudio/google-services_1646c75f.json android/app/google-services.json
+            echo "Copied latest google-services.json (com.vicreate.dinorun + SHA-1) from uploaded attachment."
           elif [ -f "public/assets/aistudio/google-services_49a329b8.json" ]; then
             cp public/assets/aistudio/google-services_49a329b8.json android/app/google-services.json
-            echo "Copied latest google-services.json (with new SHA-1) from uploaded attachment."
+            echo "Copied previous google-services.json from uploaded attachment."
           elif [ -f "public/assets/aistudio/google-services__1__32b134d5.json" ]; then
             cp public/assets/aistudio/google-services__1__32b134d5.json android/app/google-services.json
             echo "Copied previous google-services.json from uploaded attachment."
@@ -160,8 +261,8 @@ jobs:
           python3 - << 'PYEOF'
           import json, os, re, xml.etree.ElementTree as ET
 
-          APP_ID = "com.gimbleplay.vinils"
-          ADMOB_APP_ID = "ca-app-pub-7707232760128003~5457388842"
+          APP_ID = "com.vicreate.dinorun"
+          ADMOB_APP_ID = "ca-app-pub-7707232760128003~6423202493"
           FIREBASE_BOM = "33.7.0"
           GOOGLE_SERVICES_VER = "4.4.2"
           run_num = int(os.environ.get("GITHUB_RUN_NUM", "1") or "1")
@@ -181,15 +282,20 @@ jobs:
                   ]
                   has_gs = APP_ID in pkgs
                   for c in clients:
+                      oauth = c.get("oauth_client", [])
+                      for o in oauth:
+                          if not web_client_id and o.get("client_type") == 3 and o.get("client_id"):
+                              web_client_id = o["client_id"]
                       if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == APP_ID:
-                          oauth = c.get("oauth_client", [])
                           has_sha1 = any(o.get("client_type") == 1 for o in oauth)
                           for o in oauth:
                               if o.get("client_type") == 3 and o.get("client_id"):
                                   web_client_id = o["client_id"]
                           if not has_sha1:
-                              print("WARNING: No SHA-1 (client_type: 1) found for com.gimbleplay.vinils in google-services.json! Re-download it after adding SHA-1 in Firebase Console.")
-                  print(f"google-services.json project={gs_data.get('project_info', {}).get('project_id')} packages={pkgs} web_client_id={'OK' if web_client_id else 'MISSING'}")
+                              print(f"WARNING: No SHA-1 (client_type: 1) found for {APP_ID} in google-services.json! Re-download it after adding SHA-1 in Firebase Console.")
+                  if not has_gs:
+                      print(f"::warning title=Firebase Package Missing::{APP_ID} is not in google-services.json yet (found {pkgs}). Add {APP_ID} + your SHA-1 in Firebase Console and upload the new google-services.json to enable native Google Sign-In.")
+                  print(f"google-services.json project={gs_data.get('project_info', {}).get('project_id')} packages={pkgs} web_client_id={'OK' if web_client_id else 'MISSING'} matched_app={'YES' if has_gs else 'NO'}")
               except Exception as e:
                   print(f"WARNING: Invalid google-services.json: {e}")
 
@@ -553,7 +659,7 @@ jobs:
           echo "============================================================"
           echo "::notice title=GimblePlay SHA-1 ($BUILD_TYPE)::$SHA1_LINE"
           echo "::notice title=GimblePlay SHA-256 ($BUILD_TYPE)::$SHA256_LINE"
-          echo "### Firebase Android Signing Fingerprints (\`com.gimbleplay.vinils\` — \`$BUILD_TYPE\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Firebase Android Signing Fingerprints (\`com.vicreate.dinorun\` — \`$BUILD_TYPE\`)" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "$SHA1_LINE" >> "$GITHUB_STEP_SUMMARY"
           echo "$SHA256_LINE" >> "$GITHUB_STEP_SUMMARY"
