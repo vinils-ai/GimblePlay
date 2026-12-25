@@ -111,9 +111,9 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || 'sb_publishable_QTLmGrMIwrDZfslbEvCTdg_zXAAP2Fn' }}
           # Real Unity Ads IDs for GimblePlay (Organization Core ID: 13470019456336)
           VITE_UNITY_GAME_ID: ${{ vars.VITE_UNITY_GAME_ID || secrets.VITE_UNITY_GAME_ID || '800558092' }}
-          VITE_UNITY_BANNER_PLACEMENT: ${{ vars.VITE_UNITY_BANNER_PLACEMENT || 'BP_Banner_Android' }}
-          VITE_UNITY_INTERSTITIAL_PLACEMENT: ${{ vars.VITE_UNITY_INTERSTITIAL_PLACEMENT || 'BP_Interstitial_Android' }}
-          VITE_UNITY_REWARDED_PLACEMENT: ${{ vars.VITE_UNITY_REWARDED_PLACEMENT || 'BP_Rewarded_Android' }}
+          VITE_UNITY_BANNER_PLACEMENT: ${{ vars.VITE_UNITY_BANNER_PLACEMENT || 'Banner_Android' }}
+          VITE_UNITY_INTERSTITIAL_PLACEMENT: ${{ vars.VITE_UNITY_INTERSTITIAL_PLACEMENT || 'Interstitial_Android' }}
+          VITE_UNITY_REWARDED_PLACEMENT: ${{ vars.VITE_UNITY_REWARDED_PLACEMENT || 'Rewarded_Android' }}
           VITE_UNITY_TEST_MODE: ${{ vars.VITE_UNITY_TEST_MODE || 'false' }}
         run: npm run build
 
@@ -636,11 +636,11 @@ jobs:
                       "    }\n\n"
                       "    @PluginMethod\n"
                       "    public void loadInterstitial(PluginCall call) {\n"
-                      "        loadPlacement(call, \"BP_Interstitial_Android\");\n"
+                      "        loadPlacement(call, \"Interstitial_Android\");\n"
                       "    }\n\n"
                       "    @PluginMethod\n"
                       "    public void loadRewarded(PluginCall call) {\n"
-                      "        loadPlacement(call, \"BP_Rewarded_Android\");\n"
+                      "        loadPlacement(call, \"Rewarded_Android\");\n"
                       "    }\n\n"
                       "    private void showPlacement(PluginCall call, String defaultPlacement) {\n"
                       "        String placementId = call.getString(\"placementId\", defaultPlacement);\n"
@@ -694,15 +694,15 @@ jobs:
                       "    }\n\n"
                       "    @PluginMethod\n"
                       "    public void showInterstitial(PluginCall call) {\n"
-                      "        showPlacement(call, \"BP_Interstitial_Android\");\n"
+                      "        showPlacement(call, \"Interstitial_Android\");\n"
                       "    }\n\n"
                       "    @PluginMethod\n"
                       "    public void showRewarded(PluginCall call) {\n"
-                      "        showPlacement(call, \"BP_Rewarded_Android\");\n"
+                      "        showPlacement(call, \"Rewarded_Android\");\n"
                       "    }\n\n"
                       "    @PluginMethod\n"
                       "    public void showBanner(PluginCall call) {\n"
-                      "        String placementId = call.getString(\"placementId\", \"BP_Banner_Android\");\n"
+                      "        String placementId = call.getString(\"placementId\", \"Banner_Android\");\n"
                       "        Activity act = getActivity();\n"
                       "        if (act == null || !UnityAds.isInitialized() || placementId == null || placementId.isEmpty()) {\n"
                       "            JSObject res = new JSObject();\n"
