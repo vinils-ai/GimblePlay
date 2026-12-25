@@ -109,6 +109,12 @@ jobs:
           # Override in GitHub Settings -> Secrets and variables -> Actions -> Variables
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://botlasbekkfpwjgllmwg.supabase.co' }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || 'sb_publishable_QTLmGrMIwrDZfslbEvCTdg_zXAAP2Fn' }}
+          # Real Unity Ads IDs for GimblePlay (Organization Core ID: 13470019456336)
+          VITE_UNITY_GAME_ID: ${{ vars.VITE_UNITY_GAME_ID || secrets.VITE_UNITY_GAME_ID || '800558092' }}
+          VITE_UNITY_BANNER_PLACEMENT: ${{ vars.VITE_UNITY_BANNER_PLACEMENT || 'BP_Banner_Android' }}
+          VITE_UNITY_INTERSTITIAL_PLACEMENT: ${{ vars.VITE_UNITY_INTERSTITIAL_PLACEMENT || 'BP_Interstitial_Android' }}
+          VITE_UNITY_REWARDED_PLACEMENT: ${{ vars.VITE_UNITY_REWARDED_PLACEMENT || 'BP_Rewarded_Android' }}
+          VITE_UNITY_TEST_MODE: ${{ vars.VITE_UNITY_TEST_MODE || 'false' }}
         run: npm run build
 
       - name: Install Capacitor, native Firebase Auth & AdMob packages
@@ -491,24 +497,300 @@ jobs:
               ET.parse(manifest_path)
               print("Validated AndroidManifest.xml (universal screens, hardwareAccelerated=true, exported=true, testOnly=false, extractNativeLibs=true, HTTPS-only, AdMob App ID).")
 
-          # 1b. Patch MainActivity.java so Android TV / Fire TV WebView uses dark #0D0B0A background & DOM storage (prevents white screen)
+          # 1b. Generate GimbleUnityAdsPlugin.java & patch MainActivity.java (dark WebView + Unity Ads registration)
+          UNITY_SDK_VER = "4.16.3"
+          UNITY_ADAPTER_VER = "4.16.3.0"
           for root_dir, _, files in os.walk("android/app/src/main/java"):
               if "MainActivity.java" in files:
                   ma_path = os.path.join(root_dir, "MainActivity.java")
                   ma = open(ma_path, "r", encoding="utf-8").read()
-                  if "gimbleWebViewReady" not in ma:
-                      pkg_match = re.search(r"package\s+([\w.]+);", ma)
-                      pkg_line = f"package {pkg_match.group(1)};" if pkg_match else "package com.vinils.gimbleplay;"
+                  pkg_match = re.search(r"package\s+([\w.]+);", ma)
+                  pkg_name = pkg_match.group(1) if pkg_match else "com.vinils.gimbleplay"
+
+                  plugin_path = os.path.join(root_dir, "GimbleUnityAdsPlugin.java")
+                  plugin_java = (
+                      f"package {pkg_name};\n\n"
+                      "import android.app.Activity;\n"
+                      "import android.view.Gravity;\n"
+                      "import android.view.ViewGroup;\n"
+                      "import android.widget.FrameLayout;\n"
+                      "import com.getcapacitor.JSObject;\n"
+                      "import com.getcapacitor.Plugin;\n"
+                      "import com.getcapacitor.PluginCall;\n"
+                      "import com.getcapacitor.PluginMethod;\n"
+                      "import com.getcapacitor.annotation.CapacitorPlugin;\n"
+                      "import com.unity3d.ads.IUnityAdsInitializationListener;\n"
+                      "import com.unity3d.ads.IUnityAdsLoadListener;\n"
+                      "import com.unity3d.ads.IUnityAdsShowListener;\n"
+                      "import com.unity3d.ads.UnityAds;\n"
+                      "import com.unity3d.ads.UnityAdsShowOptions;\n"
+                      "import com.unity3d.services.banners.BannerErrorInfo;\n"
+                      "import com.unity3d.services.banners.BannerView;\n"
+                      "import com.unity3d.services.banners.UnityBannerSize;\n"
+                      "import java.util.concurrent.atomic.AtomicBoolean;\n\n"
+                      "@CapacitorPlugin(name = \"GimbleUnityAds\")\n"
+                      "public class GimbleUnityAdsPlugin extends Plugin {\n"
+                      "    private BannerView bannerView;\n"
+                      "    private boolean isInitializing = false;\n\n"
+                      "    @PluginMethod\n"
+                      "    public void initialize(PluginCall call) {\n"
+                      "        String gameId = call.getString(\"gameId\", \"\");\n"
+                      "        boolean testMode = Boolean.TRUE.equals(call.getBoolean(\"testMode\", false));\n"
+                      "        if (gameId == null || gameId.trim().isEmpty()) {\n"
+                      "            JSObject res = new JSObject();\n"
+                      "            res.put(\"initialized\", false);\n"
+                      "            call.resolve(res);\n"
+                      "            return;\n"
+                      "        }\n"
+                      "        if (UnityAds.isInitialized()) {\n"
+                      "            JSObject res = new JSObject();\n"
+                      "            res.put(\"initialized\", true);\n"
+                      "            call.resolve(res);\n"
+                      "            return;\n"
+                      "        }\n"
+                      "        if (isInitializing) {\n"
+                      "            JSObject res = new JSObject();\n"
+                      "            res.put(\"initialized\", false);\n"
+                      "            call.resolve(res);\n"
+                      "            return;\n"
+                      "        }\n"
+                      "        Activity act = getActivity();\n"
+                      "        if (act == null) {\n"
+                      "            call.reject(\"Activity unavailable\");\n"
+                      "            return;\n"
+                      "        }\n"
+                      "        isInitializing = true;\n"
+                      "        AtomicBoolean done = new AtomicBoolean(false);\n"
+                      "        act.runOnUiThread(() -> {\n"
+                      "            try {\n"
+                      "                UnityAds.initialize(act.getApplicationContext(), gameId.trim(), testMode, new IUnityAdsInitializationListener() {\n"
+                      "                    @Override\n"
+                      "                    public void onInitializationComplete() {\n"
+                      "                        isInitializing = false;\n"
+                      "                        if (done.compareAndSet(false, true)) {\n"
+                      "                            JSObject res = new JSObject();\n"
+                      "                            res.put(\"initialized\", true);\n"
+                      "                            call.resolve(res);\n"
+                      "                        }\n"
+                      "                    }\n"
+                      "                    @Override\n"
+                      "                    public void onInitializationFailed(UnityAds.UnityAdsInitializationError error, String message) {\n"
+                      "                        isInitializing = false;\n"
+                      "                        if (done.compareAndSet(false, true)) {\n"
+                      "                            JSObject res = new JSObject();\n"
+                      "                            res.put(\"initialized\", false);\n"
+                      "                            res.put(\"message\", message != null ? message : \"\");\n"
+                      "                            call.resolve(res);\n"
+                      "                        }\n"
+                      "                    }\n"
+                      "                });\n"
+                      "            } catch (Exception e) {\n"
+                      "                isInitializing = false;\n"
+                      "                if (done.compareAndSet(false, true)) {\n"
+                      "                    JSObject res = new JSObject();\n"
+                      "                    res.put(\"initialized\", false);\n"
+                      "                    res.put(\"message\", e.getMessage());\n"
+                      "                    call.resolve(res);\n"
+                      "                }\n"
+                      "            }\n"
+                      "        });\n"
+                      "    }\n\n"
+                      "    private void loadPlacement(PluginCall call, String defaultPlacement) {\n"
+                      "        String placementId = call.getString(\"placementId\", defaultPlacement);\n"
+                      "        if (!UnityAds.isInitialized() || placementId == null || placementId.isEmpty()) {\n"
+                      "            JSObject res = new JSObject();\n"
+                      "            res.put(\"loaded\", false);\n"
+                      "            call.resolve(res);\n"
+                      "            return;\n"
+                      "        }\n"
+                      "        AtomicBoolean done = new AtomicBoolean(false);\n"
+                      "        getActivity().runOnUiThread(() -> {\n"
+                      "            try {\n"
+                      "                UnityAds.load(placementId, new IUnityAdsLoadListener() {\n"
+                      "                    @Override\n"
+                      "                    public void onUnityAdsAdLoaded(String pid) {\n"
+                      "                        if (done.compareAndSet(false, true)) {\n"
+                      "                            JSObject res = new JSObject();\n"
+                      "                            res.put(\"loaded\", true);\n"
+                      "                            call.resolve(res);\n"
+                      "                        }\n"
+                      "                    }\n"
+                      "                    @Override\n"
+                      "                    public void onUnityAdsFailedToLoad(String pid, UnityAds.UnityAdsLoadError error, String message) {\n"
+                      "                        if (done.compareAndSet(false, true)) {\n"
+                      "                            JSObject res = new JSObject();\n"
+                      "                            res.put(\"loaded\", false);\n"
+                      "                            res.put(\"message\", message != null ? message : \"\");\n"
+                      "                            call.resolve(res);\n"
+                      "                        }\n"
+                      "                    }\n"
+                      "                });\n"
+                      "            } catch (Exception e) {\n"
+                      "                if (done.compareAndSet(false, true)) {\n"
+                      "                    JSObject res = new JSObject();\n"
+                      "                    res.put(\"loaded\", false);\n"
+                      "                    call.resolve(res);\n"
+                      "                }\n"
+                      "            }\n"
+                      "        });\n"
+                      "    }\n\n"
+                      "    @PluginMethod\n"
+                      "    public void loadInterstitial(PluginCall call) {\n"
+                      "        loadPlacement(call, \"BP_Interstitial_Android\");\n"
+                      "    }\n\n"
+                      "    @PluginMethod\n"
+                      "    public void loadRewarded(PluginCall call) {\n"
+                      "        loadPlacement(call, \"BP_Rewarded_Android\");\n"
+                      "    }\n\n"
+                      "    private void showPlacement(PluginCall call, String defaultPlacement) {\n"
+                      "        String placementId = call.getString(\"placementId\", defaultPlacement);\n"
+                      "        Activity act = getActivity();\n"
+                      "        if (act == null || !UnityAds.isInitialized() || placementId == null || placementId.isEmpty()) {\n"
+                      "            JSObject res = new JSObject();\n"
+                      "            res.put(\"showed\", false);\n"
+                      "            res.put(\"completed\", false);\n"
+                      "            call.resolve(res);\n"
+                      "            return;\n"
+                      "        }\n"
+                      "        AtomicBoolean done = new AtomicBoolean(false);\n"
+                      "        act.runOnUiThread(() -> {\n"
+                      "            try {\n"
+                      "                UnityAds.show(act, placementId, new UnityAdsShowOptions(), new IUnityAdsShowListener() {\n"
+                      "                    @Override\n"
+                      "                    public void onUnityAdsShowFailure(String pid, UnityAds.UnityAdsShowError error, String message) {\n"
+                      "                        if (done.compareAndSet(false, true)) {\n"
+                      "                            JSObject res = new JSObject();\n"
+                      "                            res.put(\"showed\", false);\n"
+                      "                            res.put(\"completed\", false);\n"
+                      "                            res.put(\"message\", message != null ? message : \"\");\n"
+                      "                            call.resolve(res);\n"
+                      "                        }\n"
+                      "                    }\n"
+                      "                    @Override\n"
+                      "                    public void onUnityAdsShowStart(String pid) {}\n"
+                      "                    @Override\n"
+                      "                    public void onUnityAdsShowClick(String pid) {}\n"
+                      "                    @Override\n"
+                      "                    public void onUnityAdsShowComplete(String pid, UnityAds.UnityAdsShowCompletionState state) {\n"
+                      "                        if (done.compareAndSet(false, true)) {\n"
+                      "                            boolean completed = state == UnityAds.UnityAdsShowCompletionState.COMPLETED;\n"
+                      "                            JSObject res = new JSObject();\n"
+                      "                            res.put(\"showed\", true);\n"
+                      "                            res.put(\"completed\", completed);\n"
+                      "                            res.put(\"state\", state != null ? state.name() : \"UNKNOWN\");\n"
+                      "                            call.resolve(res);\n"
+                      "                        }\n"
+                      "                    }\n"
+                      "                });\n"
+                      "            } catch (Exception e) {\n"
+                      "                if (done.compareAndSet(false, true)) {\n"
+                      "                    JSObject res = new JSObject();\n"
+                      "                    res.put(\"showed\", false);\n"
+                      "                    res.put(\"completed\", false);\n"
+                      "                    call.resolve(res);\n"
+                      "                }\n"
+                      "            }\n"
+                      "        });\n"
+                      "    }\n\n"
+                      "    @PluginMethod\n"
+                      "    public void showInterstitial(PluginCall call) {\n"
+                      "        showPlacement(call, \"BP_Interstitial_Android\");\n"
+                      "    }\n\n"
+                      "    @PluginMethod\n"
+                      "    public void showRewarded(PluginCall call) {\n"
+                      "        showPlacement(call, \"BP_Rewarded_Android\");\n"
+                      "    }\n\n"
+                      "    @PluginMethod\n"
+                      "    public void showBanner(PluginCall call) {\n"
+                      "        String placementId = call.getString(\"placementId\", \"BP_Banner_Android\");\n"
+                      "        Activity act = getActivity();\n"
+                      "        if (act == null || !UnityAds.isInitialized() || placementId == null || placementId.isEmpty()) {\n"
+                      "            JSObject res = new JSObject();\n"
+                      "            res.put(\"loaded\", false);\n"
+                      "            call.resolve(res);\n"
+                      "            return;\n"
+                      "        }\n"
+                      "        AtomicBoolean done = new AtomicBoolean(false);\n"
+                      "        act.runOnUiThread(() -> {\n"
+                      "            try {\n"
+                      "                if (bannerView != null) {\n"
+                      "                    if (bannerView.getParent() instanceof ViewGroup) {\n"
+                      "                        ((ViewGroup) bannerView.getParent()).removeView(bannerView);\n"
+                      "                    }\n"
+                      "                    bannerView.destroy();\n"
+                      "                    bannerView = null;\n"
+                      "                }\n"
+                      "                bannerView = new BannerView(act, placementId, new UnityBannerSize(320, 50));\n"
+                      "                bannerView.setListener(new BannerView.Listener() {\n"
+                      "                    @Override\n"
+                      "                    public void onBannerLoaded(BannerView bv) {\n"
+                      "                        if (done.compareAndSet(false, true)) {\n"
+                      "                            JSObject res = new JSObject();\n"
+                      "                            res.put(\"loaded\", true);\n"
+                      "                            call.resolve(res);\n"
+                      "                        }\n"
+                      "                    }\n"
+                      "                    @Override\n"
+                      "                    public void onBannerFailedToLoad(BannerView bv, BannerErrorInfo info) {\n"
+                      "                        if (done.compareAndSet(false, true)) {\n"
+                      "                            JSObject res = new JSObject();\n"
+                      "                            res.put(\"loaded\", false);\n"
+                      "                            res.put(\"message\", info != null ? info.errorMessage : \"\");\n"
+                      "                            call.resolve(res);\n"
+                      "                        }\n"
+                      "                    }\n"
+                      "                });\n"
+                      "                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(\n"
+                      "                    ViewGroup.LayoutParams.WRAP_CONTENT,\n"
+                      "                    ViewGroup.LayoutParams.WRAP_CONTENT,\n"
+                      "                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL\n"
+                      "                );\n"
+                      "                act.addContentView(bannerView, lp);\n"
+                      "                bannerView.load();\n"
+                      "            } catch (Exception e) {\n"
+                      "                if (done.compareAndSet(false, true)) {\n"
+                      "                    JSObject res = new JSObject();\n"
+                      "                    res.put(\"loaded\", false);\n"
+                      "                    call.resolve(res);\n"
+                      "                }\n"
+                      "            }\n"
+                      "        });\n"
+                      "    }\n\n"
+                      "    @PluginMethod\n"
+                      "    public void hideBanner(PluginCall call) {\n"
+                      "        Activity act = getActivity();\n"
+                      "        if (act != null) {\n"
+                      "            act.runOnUiThread(() -> {\n"
+                      "                if (bannerView != null) {\n"
+                      "                    try {\n"
+                      "                        if (bannerView.getParent() instanceof ViewGroup) {\n"
+                      "                            ((ViewGroup) bannerView.getParent()).removeView(bannerView);\n"
+                      "                        }\n"
+                      "                        bannerView.destroy();\n"
+                      "                    } catch (Exception ignored) {}\n"
+                      "                    bannerView = null;\n"
+                      "                }\n"
+                      "            });\n"
+                      "        }\n"
+                      "        call.resolve();\n"
+                      "    }\n"
+                      "}\n"
+                  )
+                  open(plugin_path, "w", encoding="utf-8").write(plugin_java)
+                  print(f"Generated {plugin_path} (Capacitor Unity Ads v{UNITY_SDK_VER} plugin).")
+
+                  if "gimbleUnityAdsReady" not in ma:
                       new_ma = (
-                          f"{pkg_line}\n\n"
+                          f"package {pkg_name};\n\n"
                           "import android.os.Bundle;\n"
                           "import android.webkit.WebSettings;\n"
                           "import android.webkit.WebView;\n"
                           "import com.getcapacitor.BridgeActivity;\n\n"
                           "public class MainActivity extends BridgeActivity {\n"
-                          "    // gimbleWebViewReady\n"
+                          "    // gimbleWebViewReady gimbleUnityAdsReady\n"
                           "    @Override\n"
                           "    public void onCreate(Bundle savedInstanceState) {\n"
+                          "        registerPlugin(GimbleUnityAdsPlugin.class);\n"
                           "        super.onCreate(savedInstanceState);\n"
                           "        try {\n"
                           "            if (getBridge() != null && getBridge().getWebView() != null) {\n"
@@ -525,7 +807,7 @@ jobs:
                           "}\n"
                       )
                       open(ma_path, "w", encoding="utf-8").write(new_ma)
-                      print(f"Patched {ma_path} (dark #0D0B0A WebView bg, DOM storage, TV-safe init).")
+                      print(f"Patched {ma_path} (registered GimbleUnityAdsPlugin + dark #0D0B0A WebView bg, DOM storage, TV-safe init).")
                   break
 
           # 2. Ensure default_web_client_id & admob_app_id in strings.xml
@@ -554,13 +836,13 @@ jobs:
               ET.parse(strings_path)
               print("Updated strings.xml with default_web_client_id and admob_app_id.")
 
-          # 3. Ensure minSdkVersion >= 23 and rgcfaIncludeGoogle = true for native Google Sign-In
+          # 3. Ensure minSdkVersion >= 24 (required by AdMob Unity mediation adapter 4.16.3.0; supports Fire OS 6/7/8 + Android 7-16) and rgcfaIncludeGoogle = true
           vars_gradle = "android/variables.gradle"
           if os.path.exists(vars_gradle):
               vg = open(vars_gradle, "r", encoding="utf-8").read()
               vg = re.sub(
                   r"minSdkVersion\s*=\s*(\d+)",
-                  lambda m: f"minSdkVersion = {max(23, int(m.group(1)))}",
+                  lambda m: f"minSdkVersion = {max(24, int(m.group(1)))}",
                   vg,
               )
               if "rgcfaIncludeGoogle" in vg:
@@ -574,7 +856,7 @@ jobs:
               else:
                   vg += "\next { rgcfaIncludeGoogle = true }\n"
               open(vars_gradle, "w", encoding="utf-8").write(vg)
-              print("Updated android/variables.gradle (minSdkVersion >= 23, rgcfaIncludeGoogle = true).")
+              print("Updated android/variables.gradle (minSdkVersion >= 24, rgcfaIncludeGoogle = true).")
 
           # 4. Patch Root build.gradle (Groovy)
           root_groovy = "android/build.gradle"
@@ -616,6 +898,13 @@ jobs:
               )
               ag = re.sub(r"versionCode\s+\d+", f"versionCode {VERSION_CODE}", ag)
               ag = re.sub(r"""versionName\s+['"][^'"]+['"]""", f'versionName "{VERSION_NAME}"', ag)
+              if "com.unity3d.ads:unity-ads" not in ag and "dependencies {" in ag:
+                  unity_deps = (
+                      f"dependencies {{\n"
+                      f"    implementation 'com.unity3d.ads:unity-ads:{UNITY_SDK_VER}'\n"
+                      f"    implementation 'com.google.ads.mediation:unity:{UNITY_ADAPTER_VER}'"
+                  )
+                  ag = ag.replace("dependencies {", unity_deps, 1)
               if has_gs:
                   if "firebase-bom" not in ag and "dependencies {" in ag:
                       fb_deps = (
@@ -697,6 +986,13 @@ jobs:
               )
               ak = re.sub(r"versionCode\s*=\s*\d+", f"versionCode = {VERSION_CODE}", ak)
               ak = re.sub(r'versionName\s*=\s*"[^"]+"', f'versionName = "{VERSION_NAME}"', ak)
+              if "com.unity3d.ads:unity-ads" not in ak and "dependencies {" in ak:
+                  unity_deps_kts = (
+                      f'dependencies {{\n'
+                      f'    implementation("com.unity3d.ads:unity-ads:{UNITY_SDK_VER}")\n'
+                      f'    implementation("com.google.ads.mediation:unity:{UNITY_ADAPTER_VER}")'
+                  )
+                  ak = ak.replace("dependencies {", unity_deps_kts, 1)
               if has_gs:
                   if "com.google.gms.google-services" not in ak and "plugins {" in ak:
                       ak = ak.replace(
