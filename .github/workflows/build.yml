@@ -70,11 +70,11 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
           echo "Using Android SDK at $SDK_DIR"
 
-      - name: Write capacitor.config.json (com.vicreate.dinorun + native Google Sign-In + AdMob)
+      - name: Write capacitor.config.json (com.vinils.gimbleplay + Fire TV + AdMob)
         run: |
           cat > capacitor.config.json <<'EOF'
           {
-            "appId": "com.vicreate.dinorun",
+            "appId": "com.vinils.gimbleplay",
             "appName": "GimblePlay",
             "webDir": "dist",
             "server": {
@@ -88,11 +88,18 @@ jobs:
                 "skipNativeAuth": true,
                 "providers": ["google.com"]
               },
+              "SplashScreen": {
+                "launchShowDuration": 0,
+                "launchAutoHide": true,
+                "backgroundColor": "#0D0B0A",
+                "androidScaleType": "CENTER_INSIDE",
+                "showSpinner": false
+              },
               "AdMob": {}
             }
           }
           EOF
-          echo "Configured capacitor.config.json with FirebaseAuthentication (google.com) & AdMob."
+          echo "Configured capacitor.config.json with FirebaseAuthentication, SplashScreen & AdMob."
 
       - name: Install web dependencies
         run: npm install --legacy-peer-deps
@@ -107,7 +114,7 @@ jobs:
       - name: Install Capacitor, native Firebase Auth & AdMob packages
         run: npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor-firebase/authentication@7 @capacitor-community/admob@7
 
-      - name: Create or update Android project (com.vicreate.dinorun)
+      - name: Create or update Android project (com.vinils.gimbleplay)
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
@@ -188,38 +195,96 @@ jobs:
               for fn in ("ic_launcher.xml", "ic_launcher_round.xml"):
                   with open(os.path.join(anydpi_dir, fn), "w", encoding="utf-8") as f:
                       f.write(adaptive_xml)
-              print("Applied GimblePlay launcher icons (mdpi..xxxhdpi + adaptive icons).")
+              # Generate Fire TV Leanback launcher banner (320x180 & 640x360)
+              for tv_dir, (bw, bh) in (("drawable", (320, 180)), ("drawable-xhdpi", (640, 360))):
+                  out_tv = os.path.join(RES, tv_dir)
+                  os.makedirs(out_tv, exist_ok=True)
+                  banner = Image.new("RGB", (bw, bh), (8, 36, 98))
+                  draw = ImageDraw.Draw(banner)
+                  # Crisp top-to-bottom electric blue gradient backdrop
+                  for y in range(bh):
+                      t = y / max(1, bh - 1)
+                      r = int(16 + (6 - 16) * t)
+                      g = int(146 + (54 - 146) * t)
+                      b = int(255 + (170 - 255) * t)
+                      draw.line([(0, y), (bw, y)], fill=(r, g, b))
+                  # Subtle gold bottom stripe for TV shelf readability
+                  draw.rectangle([0, bh - max(6, bh // 28), bw, bh], fill=(255, 210, 46))
+                  icon_sz = int(bh * 0.78)
+                  ic = logo.resize((icon_sz, icon_sz), Image.Resampling.LANCZOS)
+                  ix = (bw - icon_sz) // 2
+                  iy = (bh - icon_sz) // 2 - 2
+                  banner.paste(ic, (ix, iy), ic)
+                  banner.save(os.path.join(out_tv, "tv_banner.png"), "PNG")
+              print("Applied GimblePlay launcher icons + Fire TV tv_banner.png.")
 
-          if os.path.exists(SPLASH_PATH):
-              splash = Image.open(SPLASH_PATH).convert("RGB")
+          # Use a solid #0D0B0A native launch background instead of stretched splash.png so
+          # the app NEVER shows a stretched or double splash screen before the single crisp web splash.
+          vals_dir = os.path.join(RES, "values")
+          os.makedirs(vals_dir, exist_ok=True)
+          with open(os.path.join(vals_dir, "splash_colors.xml"), "w", encoding="utf-8") as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="splash_bg">#0D0B0A</color>\n</resources>\n')
 
-              def make_splash(w, h):
-                  canvas = Image.new("RGB", (w, h), SPLASH_BG)
-                  scale = min(w / splash.width, h / splash.height)
-                  nw = max(1, int(splash.width * scale))
-                  nh = max(1, int(splash.height * scale))
-                  resized = splash.resize((nw, nh), Image.Resampling.LANCZOS)
-                  canvas.paste(resized, ((w - nw) // 2, (h - nh) // 2))
-                  return canvas
+          draw_dir = os.path.join(RES, "drawable")
+          os.makedirs(draw_dir, exist_ok=True)
+          launch_xml = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n'
+              '    <item android:drawable="@color/splash_bg" />\n'
+              '</layer-list>\n'
+          )
+          with open(os.path.join(draw_dir, "launch_background.xml"), "w", encoding="utf-8") as f:
+              f.write(launch_xml)
 
-              splash_targets = {
-                  "drawable": (1280, 720),
-                  "drawable-land-mdpi": (480, 320),
-                  "drawable-land-hdpi": (800, 480),
-                  "drawable-land-xhdpi": (1280, 720),
-                  "drawable-land-xxhdpi": (1600, 960),
-                  "drawable-land-xxxhdpi": (1920, 1280),
-                  "drawable-port-mdpi": (320, 480),
-                  "drawable-port-hdpi": (480, 800),
-                  "drawable-port-xhdpi": (720, 1280),
-                  "drawable-port-xxhdpi": (960, 1600),
-                  "drawable-port-xxxhdpi": (1280, 1920),
-              }
-              for folder, (tw, th) in splash_targets.items():
-                  out_dir = os.path.join(RES, folder)
-                  os.makedirs(out_dir, exist_ok=True)
-                  make_splash(tw, th).save(os.path.join(out_dir, "splash.png"), "PNG")
-              print("Applied Vinils native splash screens across all drawable densities.")
+          # Replace Capacitor default styles launch theme with solid dark background (Android 6–11 + 12+)
+          styles_xml = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<resources>\n'
+              '    <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">\n'
+              '        <item name="colorPrimary">#0D0B0A</item>\n'
+              '        <item name="colorPrimaryDark">#0D0B0A</item>\n'
+              '        <item name="colorAccent">#0074FF</item>\n'
+              '        <item name="android:windowBackground">@color/splash_bg</item>\n'
+              '    </style>\n'
+              '    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">\n'
+              '        <item name="windowActionBar">false</item>\n'
+              '        <item name="windowNoTitle">true</item>\n'
+              '        <item name="android:windowBackground">@color/splash_bg</item>\n'
+              '    </style>\n'
+              '    <style name="AppTheme.NoActionBarLaunch" parent="AppTheme.NoActionBar">\n'
+              '        <item name="android:background">@drawable/launch_background</item>\n'
+              '        <item name="android:windowBackground">@drawable/launch_background</item>\n'
+              '    </style>\n'
+              '</resources>\n'
+          )
+          with open(os.path.join(vals_dir, "styles.xml"), "w", encoding="utf-8") as f:
+              f.write(styles_xml)
+
+          vals_v31 = os.path.join(RES, "values-v31")
+          os.makedirs(vals_v31, exist_ok=True)
+          styles_v31_xml = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<resources>\n'
+              '    <style name="AppTheme.NoActionBarLaunch" parent="AppTheme.NoActionBar">\n'
+              '        <item name="android:windowSplashScreenBackground">@color/splash_bg</item>\n'
+              '        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>\n'
+              '        <item name="android:windowBackground">@drawable/launch_background</item>\n'
+              '    </style>\n'
+              '</resources>\n'
+          )
+          with open(os.path.join(vals_v31, "styles.xml"), "w", encoding="utf-8") as f:
+              f.write(styles_v31_xml)
+
+          # Keep clean non-stretched dark splash.png fallback if any device reads drawable*/splash.png
+          for folder in (
+              "drawable",
+              "drawable-land-mdpi", "drawable-land-hdpi", "drawable-land-xhdpi", "drawable-land-xxhdpi", "drawable-land-xxxhdpi",
+              "drawable-port-mdpi", "drawable-port-hdpi", "drawable-port-xhdpi", "drawable-port-xxhdpi", "drawable-port-xxxhdpi",
+          ):
+              out_dir = os.path.join(RES, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              Image.new("RGB", (64, 64), SPLASH_BG).save(os.path.join(out_dir, "splash.png"), "PNG")
+          print("Configured clean single-splash dark launch theme (no stretched or double splash).")
           PYEOF
           else
             echo "WARNING: Custom logo/splash assets not found — keeping defaults."
@@ -236,9 +301,12 @@ jobs:
           elif [ -f "google-services.json" ]; then
             cp google-services.json android/app/google-services.json
             echo "Copied google-services.json from repository root."
+          elif [ -f "public/assets/aistudio/google-services__2__58069bed.json" ]; then
+            cp public/assets/aistudio/google-services__2__58069bed.json android/app/google-services.json
+            echo "Copied latest google-services.json (com.vinils.gimbleplay + SHA-1) from uploaded attachment."
           elif [ -f "public/assets/aistudio/google-services_1646c75f.json" ]; then
             cp public/assets/aistudio/google-services_1646c75f.json android/app/google-services.json
-            echo "Copied latest google-services.json (com.vicreate.dinorun + SHA-1) from uploaded attachment."
+            echo "Copied previous google-services.json from uploaded attachment."
           elif [ -f "public/assets/aistudio/google-services_49a329b8.json" ]; then
             cp public/assets/aistudio/google-services_49a329b8.json android/app/google-services.json
             echo "Copied previous google-services.json from uploaded attachment."
@@ -261,8 +329,8 @@ jobs:
           python3 - << 'PYEOF'
           import json, os, re, xml.etree.ElementTree as ET
 
-          APP_ID = "com.vicreate.dinorun"
-          ADMOB_APP_ID = "ca-app-pub-7707232760128003~6423202493"
+          APP_ID = "com.vinils.gimbleplay"
+          ADMOB_APP_ID = "ca-app-pub-7707232760128003~5936852684"
           FIREBASE_BOM = "33.7.0"
           GOOGLE_SERVICES_VER = "4.4.2"
           run_num = int(os.environ.get("GITHUB_RUN_NUM", "1") or "1")
@@ -322,8 +390,15 @@ jobs:
                   root.append(supports)
               for attr in ("smallScreens", "normalScreens", "largeScreens", "xlargeScreens", "anyDensity"):
                   supports.set(f"{{{ns}}}{attr}", "true")
-              # Mark optional hardware features non-required so no device is filtered out
-              for feat_name in ("android.hardware.touchscreen", "android.hardware.screen.landscape", "android.hardware.wifi"):
+              # Mark optional hardware & TV features non-required so phones, Fire Tablets, AND Fire TV all install cleanly
+              for feat_name in (
+                  "android.hardware.touchscreen",
+                  "android.hardware.faketouch",
+                  "android.hardware.screen.landscape",
+                  "android.hardware.wifi",
+                  "android.hardware.gamepad",
+                  "android.software.leanback",
+              ):
                   feat = next(
                       (el for el in root.findall("uses-feature") if el.get(f"{{{ns}}}name") == feat_name),
                       None,
@@ -338,13 +413,31 @@ jobs:
                   app.set(f"{{{ns}}}allowBackup", "false")
                   app.set(f"{{{ns}}}usesCleartextTraffic", "false")
                   app.set(f"{{{ns}}}extractNativeLibs", "true")
+                  app.set(f"{{{ns}}}hardwareAccelerated", "true")
                   app.set(f"{{{ns}}}largeHeap", "true")
                   app.set(f"{{{ns}}}testOnly", "false")
+                  if os.path.exists("android/app/src/main/res/drawable/tv_banner.png"):
+                      app.set(f"{{{ns}}}banner", "@drawable/tv_banner")
                   for act in app.findall("activity"):
                       act_name = act.get(f"{{{ns}}}name") or ""
                       if act_name == ".MainActivity" or act_name.endswith(".MainActivity"):
                           act.set(f"{{{ns}}}screenOrientation", "sensorLandscape")
                           act.set(f"{{{ns}}}exported", "true")
+                          # Add LEANBACK_LAUNCHER so GimblePlay appears on Fire TV Home screen
+                          for intent in act.findall("intent-filter"):
+                              has_main = any(
+                                  c.get(f"{{{ns}}}name") == "android.intent.action.MAIN"
+                                  for c in intent.findall("action")
+                              )
+                              if has_main:
+                                  has_leanback = any(
+                                      c.get(f"{{{ns}}}name") == "android.intent.category.LEANBACK_LAUNCHER"
+                                      for c in intent.findall("category")
+                                  )
+                                  if not has_leanback:
+                                      cat = ET.Element("category")
+                                      cat.set(f"{{{ns}}}name", "android.intent.category.LEANBACK_LAUNCHER")
+                                      intent.append(cat)
                   admob_meta = next(
                       (
                           el for el in app.findall("meta-data")
@@ -361,7 +454,44 @@ jobs:
                       admob_meta.set(f"{{{ns}}}value", "@string/admob_app_id")
               tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
               ET.parse(manifest_path)
-              print("Validated AndroidManifest.xml (universal screens, exported=true, testOnly=false, extractNativeLibs=true, HTTPS-only, AdMob App ID).")
+              print("Validated AndroidManifest.xml (universal screens, hardwareAccelerated=true, exported=true, testOnly=false, extractNativeLibs=true, HTTPS-only, AdMob App ID).")
+
+          # 1b. Patch MainActivity.java so Android TV / Fire TV WebView uses dark #0D0B0A background & DOM storage (prevents white screen)
+          for root_dir, _, files in os.walk("android/app/src/main/java"):
+              if "MainActivity.java" in files:
+                  ma_path = os.path.join(root_dir, "MainActivity.java")
+                  ma = open(ma_path, "r", encoding="utf-8").read()
+                  if "gimbleWebViewReady" not in ma:
+                      pkg_match = re.search(r"package\s+([\w.]+);", ma)
+                      pkg_line = f"package {pkg_match.group(1)};" if pkg_match else "package com.vinils.gimbleplay;"
+                      new_ma = (
+                          f"{pkg_line}\n\n"
+                          "import android.os.Bundle;\n"
+                          "import android.webkit.WebSettings;\n"
+                          "import android.webkit.WebView;\n"
+                          "import com.getcapacitor.BridgeActivity;\n\n"
+                          "public class MainActivity extends BridgeActivity {\n"
+                          "    // gimbleWebViewReady\n"
+                          "    @Override\n"
+                          "    public void onCreate(Bundle savedInstanceState) {\n"
+                          "        super.onCreate(savedInstanceState);\n"
+                          "        try {\n"
+                          "            if (getBridge() != null && getBridge().getWebView() != null) {\n"
+                          "                WebView wv = getBridge().getWebView();\n"
+                          "                wv.setBackgroundColor(0xFF0D0B0A);\n"
+                          "                WebSettings ws = wv.getSettings();\n"
+                          "                ws.setDomStorageEnabled(true);\n"
+                          "                ws.setJavaScriptEnabled(true);\n"
+                          "                ws.setDatabaseEnabled(true);\n"
+                          "                ws.setMediaPlaybackRequiresUserGesture(false);\n"
+                          "            }\n"
+                          "        } catch (Exception ignored) {}\n"
+                          "    }\n"
+                          "}\n"
+                      )
+                      open(ma_path, "w", encoding="utf-8").write(new_ma)
+                      print(f"Patched {ma_path} (dark #0D0B0A WebView bg, DOM storage, TV-safe init).")
+                  break
 
           # 2. Ensure default_web_client_id & admob_app_id in strings.xml
           strings_path = "android/app/src/main/res/values/strings.xml"
@@ -659,7 +789,7 @@ jobs:
           echo "============================================================"
           echo "::notice title=GimblePlay SHA-1 ($BUILD_TYPE)::$SHA1_LINE"
           echo "::notice title=GimblePlay SHA-256 ($BUILD_TYPE)::$SHA256_LINE"
-          echo "### Firebase Android Signing Fingerprints (\`com.vicreate.dinorun\` — \`$BUILD_TYPE\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Firebase Android Signing Fingerprints (\`com.vinils.gimbleplay\` — \`$BUILD_TYPE\`)" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "$SHA1_LINE" >> "$GITHUB_STEP_SUMMARY"
           echo "$SHA256_LINE" >> "$GITHUB_STEP_SUMMARY"
