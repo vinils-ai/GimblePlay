@@ -295,32 +295,67 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s\n' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-            echo "Applied google-services.json from GitHub Secret."
-          elif [ -f "google-services.json" ]; then
-            cp google-services.json android/app/google-services.json
-            echo "Copied google-services.json from repository root."
-          elif [ -f "public/assets/aistudio/google-services__2__58069bed.json" ]; then
-            cp public/assets/aistudio/google-services__2__58069bed.json android/app/google-services.json
-            echo "Copied latest google-services.json (com.vinils.gimbleplay + SHA-1) from uploaded attachment."
-          elif [ -f "public/assets/aistudio/google-services_1646c75f.json" ]; then
-            cp public/assets/aistudio/google-services_1646c75f.json android/app/google-services.json
-            echo "Copied previous google-services.json from uploaded attachment."
-          elif [ -f "public/assets/aistudio/google-services_49a329b8.json" ]; then
-            cp public/assets/aistudio/google-services_49a329b8.json android/app/google-services.json
-            echo "Copied previous google-services.json from uploaded attachment."
-          elif [ -f "public/assets/aistudio/google-services__1__32b134d5.json" ]; then
-            cp public/assets/aistudio/google-services__1__32b134d5.json android/app/google-services.json
-            echo "Copied previous google-services.json from uploaded attachment."
-          elif [ -f "public/assets/aistudio/google-services_e6e02269.json" ]; then
-            cp public/assets/aistudio/google-services_e6e02269.json android/app/google-services.json
-            echo "Copied older google-services.json from uploaded attachment."
-          elif [ -f "android/app/google-services.json" ]; then
-            echo "Using existing android/app/google-services.json."
-          else
-            echo "WARNING: google-services.json not found — continuing without native Firebase Gradle plugin."
-          fi
+          python3 - << 'PYEOF'
+          import glob, json, os, shutil
+
+          TARGET_PKG = "com.vinils.gimbleplay"
+          DEST = "android/app/google-services.json"
+
+          def read_pkgs_from_text(text):
+              try:
+                  data = json.loads(text)
+                  return [
+                      c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+                      for c in data.get("client", [])
+                  ]
+              except Exception:
+                  return None
+
+          chosen_source = None
+          secret_text = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+          if secret_text:
+              pkgs = read_pkgs_from_text(secret_text)
+              if pkgs is not None and TARGET_PKG in pkgs:
+                  with open(DEST, "w", encoding="utf-8") as f:
+                      f.write(secret_text + "\n")
+                  chosen_source = "GitHub Secret GOOGLE_SERVICES_JSON"
+              else:
+                  print(f"::warning title=Stale GOOGLE_SERVICES_JSON Secret::Secret GOOGLE_SERVICES_JSON does not contain {TARGET_PKG} (found {pkgs}). Checking repository files instead...")
+
+          if not chosen_source:
+              candidates = [
+                  "google-services.json",
+                  "public/assets/aistudio/google-services__2__58069bed.json",
+                  *sorted(glob.glob("public/assets/aistudio/google-services*.json")),
+                  DEST,
+              ]
+              seen = set()
+              for path in candidates:
+                  if not path or path in seen or not os.path.isfile(path):
+                      continue
+                  seen.add(path)
+                  try:
+                      with open(path, "r", encoding="utf-8") as f:
+                          text = f.read()
+                      pkgs = read_pkgs_from_text(text)
+                      if pkgs is not None and TARGET_PKG in pkgs:
+                          if os.path.abspath(path) != os.path.abspath(DEST):
+                              shutil.copyfile(path, DEST)
+                          chosen_source = path
+                          break
+                      else:
+                          print(f"Skipping {path} (missing {TARGET_PKG}, found {pkgs}).")
+                  except Exception as e:
+                      print(f"Skipping invalid JSON {path}: {e}")
+
+          if chosen_source:
+              print(f"Using valid google-services.json for {TARGET_PKG} from: {chosen_source}")
+          else:
+              if os.path.exists(DEST):
+                  os.remove(DEST)
+                  print(f"Removed mismatched {DEST} so Gradle does not fail on processReleaseGoogleServices.")
+              print(f"::warning title=Missing {TARGET_PKG} in google-services.json::No google-services.json containing {TARGET_PKG} was found. Build will continue safely without native Google Services plugin. Update your GitHub Secret GOOGLE_SERVICES_JSON or repo google-services.json to enable native Google Sign-In.")
+          PYEOF
 
       - name: Configure package name, universal Android compatibility, strings.xml & Firebase (Groovy + Kotlin DSL)
         env:
@@ -593,6 +628,13 @@ jobs:
                       ag = ag.replace("dependencies {", fb_deps, 1)
                   if "com.google.gms.google-services" not in ag:
                       ag += "\napply plugin: 'com.google.gms.google-services'\n"
+              else:
+                  # Prevent Capacitor's default try-block from triggering processReleaseGoogleServices with a mismatched JSON
+                  ag = re.sub(
+                      r"apply\s+plugin\s*:\s*['\"]com\.google\.gms\.google-services['\"]",
+                      "// skipped: google-services.json missing " + APP_ID,
+                      ag,
+                  )
               if "gimbleUniversalConfig" not in ag:
                   ag += f"""
           // gimbleUniversalConfig — universal ABI, V1+V2+V3 signing & safe release defaults
@@ -606,9 +648,6 @@ jobs:
               }}
               splits {{
                   abi {{
-                      enable false
-                  }}
-                  density {{
                       enable false
                   }}
               }}
@@ -674,6 +713,12 @@ jobs:
                           f'    implementation("com.google.firebase:firebase-firestore")'
                       )
                       ak = ak.replace("dependencies {", fb_deps_kts, 1)
+              else:
+                  ak = re.sub(
+                      r'id\("com\.google\.gms\.google-services"\)',
+                      '// skipped: google-services.json missing ' + APP_ID,
+                      ak,
+                  )
               if "gimbleUniversalConfig" not in ak:
                   ak += f"""
           // gimbleUniversalConfig — universal ABI, V1+V2+V3 signing & safe release defaults
@@ -687,9 +732,6 @@ jobs:
               }}
               splits {{
                   abi {{
-                      isEnable = false
-                  }}
-                  density {{
                       isEnable = false
                   }}
               }}
