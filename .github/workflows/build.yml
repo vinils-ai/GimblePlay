@@ -91,7 +91,7 @@ jobs:
               "SplashScreen": {
                 "launchShowDuration": 0,
                 "launchAutoHide": true,
-                "backgroundColor": "#0D0B0A",
+                "backgroundColor": "#08245C",
                 "androidScaleType": "CENTER_INSIDE",
                 "showSpinner": false
               },
@@ -224,12 +224,12 @@ jobs:
                   banner.save(os.path.join(out_tv, "tv_banner.png"), "PNG")
               print("Applied GimblePlay launcher icons + Fire TV tv_banner.png.")
 
-          # Use a solid #0D0B0A native launch background instead of stretched splash.png so
-          # the app NEVER shows a stretched or double splash screen before the single crisp web splash.
+          # Use a solid #08245C native launch background instead of stretched splash.png so
+          # the app NEVER shows a black/stretched double splash before the single crisp web splash.
           vals_dir = os.path.join(RES, "values")
           os.makedirs(vals_dir, exist_ok=True)
           with open(os.path.join(vals_dir, "splash_colors.xml"), "w", encoding="utf-8") as f:
-              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="splash_bg">#0D0B0A</color>\n</resources>\n')
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="splash_bg">#08245C</color>\n</resources>\n')
 
           draw_dir = os.path.join(RES, "drawable")
           os.makedirs(draw_dir, exist_ok=True)
@@ -242,13 +242,13 @@ jobs:
           with open(os.path.join(draw_dir, "launch_background.xml"), "w", encoding="utf-8") as f:
               f.write(launch_xml)
 
-          # Replace Capacitor default styles launch theme with solid dark background (Android 6â€“11 + 12+)
+          # Replace Capacitor default styles launch theme with royal blue background (Android 6â€“11 + 12+)
           styles_xml = (
               '<?xml version="1.0" encoding="utf-8"?>\n'
               '<resources>\n'
               '    <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">\n'
-              '        <item name="colorPrimary">#0D0B0A</item>\n'
-              '        <item name="colorPrimaryDark">#0D0B0A</item>\n'
+              '        <item name="colorPrimary">#08245C</item>\n'
+              '        <item name="colorPrimaryDark">#08245C</item>\n'
               '        <item name="colorAccent">#0074FF</item>\n'
               '        <item name="android:windowBackground">@color/splash_bg</item>\n'
               '    </style>\n'
@@ -806,7 +806,7 @@ jobs:
                   open(plugin_path, "w", encoding="utf-8").write(plugin_java)
                   print(f"Generated {plugin_path} (Capacitor Unity Ads v{UNITY_SDK_VER} plugin).")
 
-                  if "gimbleUnityAdsReady" not in ma:
+                  if "gimbleTvSafeV2" not in ma:
                       new_ma = (
                           f"package {pkg_name};\n\n"
                           "import android.os.Bundle;\n"
@@ -814,7 +814,7 @@ jobs:
                           "import android.webkit.WebView;\n"
                           "import com.getcapacitor.BridgeActivity;\n\n"
                           "public class MainActivity extends BridgeActivity {\n"
-                          "    // gimbleWebViewReady gimbleUnityAdsReady\n"
+                          "    // gimbleWebViewReady gimbleUnityAdsReady gimbleTvSafeV2\n"
                           "    @Override\n"
                           "    public void onCreate(Bundle savedInstanceState) {\n"
                           "        registerPlugin(GimbleUnityAdsPlugin.class);\n"
@@ -822,11 +822,14 @@ jobs:
                           "        try {\n"
                           "            if (getBridge() != null && getBridge().getWebView() != null) {\n"
                           "                WebView wv = getBridge().getWebView();\n"
-                          "                wv.setBackgroundColor(0xFF0D0B0A);\n"
+                          "                wv.setBackgroundColor(0xFF08245C);\n"
                           "                WebSettings ws = wv.getSettings();\n"
                           "                ws.setDomStorageEnabled(true);\n"
                           "                ws.setJavaScriptEnabled(true);\n"
                           "                ws.setDatabaseEnabled(true);\n"
+                          "                ws.setUseWideViewPort(true);\n"
+                          "                ws.setLoadWithOverviewMode(true);\n"
+                          "                ws.setAllowFileAccess(true);\n"
                           "                ws.setMediaPlaybackRequiresUserGesture(false);\n"
                           "            }\n"
                           "        } catch (Exception ignored) {}\n"
@@ -834,7 +837,7 @@ jobs:
                           "}\n"
                       )
                       open(ma_path, "w", encoding="utf-8").write(new_ma)
-                      print(f"Patched {ma_path} (registered GimbleUnityAdsPlugin + dark #0D0B0A WebView bg, DOM storage, TV-safe init).")
+                      print(f"Patched {ma_path} (registered GimbleUnityAdsPlugin + TV-safe #08245C WebView bg, wide viewport, DOM storage).")
                   break
 
           # 2. Ensure default_web_client_id & admob_app_id in strings.xml
