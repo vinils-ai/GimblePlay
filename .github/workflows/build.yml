@@ -449,6 +449,16 @@ jobs:
                       feat.set(f"{{{ns}}}name", feat_name)
                       root.append(feat)
                   feat.set(f"{{{ns}}}required", "false")
+              # Explicitly allow OpenGL ES 2.0 & 3.0 devices (Android TV boxes, Mi TVs, low-end GPUs)
+              gl_feat = next(
+                  (el for el in root.findall("uses-feature") if el.get(f"{{{ns}}}glEsVersion") is not None),
+                  None,
+              )
+              if gl_feat is None:
+                  gl_feat = ET.Element("uses-feature")
+                  root.append(gl_feat)
+              gl_feat.set(f"{{{ns}}}glEsVersion", "0x00020000")
+              gl_feat.set(f"{{{ns}}}required", "false")
               app = root.find("application")
               if app is not None:
                   app.set(f"{{{ns}}}allowBackup", "false")
@@ -511,6 +521,8 @@ jobs:
                   plugin_java = (
                       f"package {pkg_name};\n\n"
                       "import android.app.Activity;\n"
+                      "import android.content.Context;\n"
+                      "import android.content.SharedPreferences;\n"
                       "import android.view.Gravity;\n"
                       "import android.view.ViewGroup;\n"
                       "import android.widget.FrameLayout;\n"
@@ -524,6 +536,7 @@ jobs:
                       "import com.unity3d.ads.IUnityAdsShowListener;\n"
                       "import com.unity3d.ads.UnityAds;\n"
                       "import com.unity3d.ads.UnityAdsShowOptions;\n"
+                      "import com.unity3d.ads.metadata.MetaData;\n"
                       "import com.unity3d.services.banners.BannerErrorInfo;\n"
                       "import com.unity3d.services.banners.BannerView;\n"
                       "import com.unity3d.services.banners.UnityBannerSize;\n"
@@ -532,6 +545,19 @@ jobs:
                       "public class GimbleUnityAdsPlugin extends Plugin {\n"
                       "    private BannerView bannerView;\n"
                       "    private boolean isInitializing = false;\n\n"
+                      "    private void forwardTcfConsentIfPresent(Context ctx) {\n"
+                      "        try {\n"
+                      "            SharedPreferences prefs = ctx.getSharedPreferences(ctx.getPackageName() + \"_preferences\", Context.MODE_PRIVATE);\n"
+                      "            String tcString = prefs.getString(\"IABTCF_TCString\", \"\");\n"
+                      "            String purposeConsents = prefs.getString(\"IABTCF_PurposeConsents\", \"\");\n"
+                      "            if (tcString != null && !tcString.isEmpty() && purposeConsents != null && !purposeConsents.isEmpty()) {\n"
+                      "                boolean gdprConsent = purposeConsents.charAt(0) == '1';\n"
+                      "                MetaData gdprMeta = new MetaData(ctx);\n"
+                      "                gdprMeta.set(\"gdpr.consent\", gdprConsent);\n"
+                      "                gdprMeta.commit();\n"
+                      "            }\n"
+                      "        } catch (Exception ignored) {}\n"
+                      "    }\n\n"
                       "    @PluginMethod\n"
                       "    public void initialize(PluginCall call) {\n"
                       "        String gameId = call.getString(\"gameId\", \"\");\n"
@@ -563,6 +589,7 @@ jobs:
                       "        AtomicBoolean done = new AtomicBoolean(false);\n"
                       "        act.runOnUiThread(() -> {\n"
                       "            try {\n"
+                      "                forwardTcfConsentIfPresent(act.getApplicationContext());\n"
                       "                UnityAds.initialize(act.getApplicationContext(), gameId.trim(), testMode, new IUnityAdsInitializationListener() {\n"
                       "                    @Override\n"
                       "                    public void onInitializationComplete() {\n"
