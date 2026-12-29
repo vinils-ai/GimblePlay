@@ -18,7 +18,7 @@ jobs:
           if [ ! -f "package.json" ]; then
             ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1 || true)
             if [ -n "$ZIP_FILE" ]; then
-              echo "Found zip file '$ZIP_FILE' — extracting automatically..."
+              echo "Found zip file '$ZIP_FILE' â€” extracting automatically..."
               unzip -o "$ZIP_FILE" -d _extracted_app
               if [ -f "_extracted_app/package.json" ]; then
                 cp -r _extracted_app/. .
@@ -242,7 +242,7 @@ jobs:
           with open(os.path.join(draw_dir, "launch_background.xml"), "w", encoding="utf-8") as f:
               f.write(launch_xml)
 
-          # Replace Capacitor default styles launch theme with solid dark background (Android 6–11 + 12+)
+          # Replace Capacitor default styles launch theme with solid dark background (Android 6â€“11 + 12+)
           styles_xml = (
               '<?xml version="1.0" encoding="utf-8"?>\n'
               '<resources>\n'
@@ -293,7 +293,7 @@ jobs:
           print("Configured clean single-splash dark launch theme (no stretched or double splash).")
           PYEOF
           else
-            echo "WARNING: Custom logo/splash assets not found — keeping defaults."
+            echo "WARNING: Custom logo/splash assets not found â€” keeping defaults."
           fi
 
 
@@ -953,7 +953,7 @@ jobs:
                   )
               if "gimbleUniversalConfig" not in ag:
                   ag += f"""
-          // gimbleUniversalConfig — universal ABI, V1+V2+V3 signing & safe release defaults
+          // gimbleUniversalConfig â€” universal ABI, V1+V2+V3 signing & safe release defaults
           android {{
               defaultConfig {{
                   versionCode {VERSION_CODE}
@@ -1000,7 +1000,7 @@ jobs:
           }}
           """
               open(app_groovy, "w", encoding="utf-8").write(ag)
-              print(f"Updated android/app/build.gradle (Groovy) — universal ABIs, V1+V2+V3 signing, versionCode={VERSION_CODE}, versionName={VERSION_NAME}.")
+              print(f"Updated android/app/build.gradle (Groovy) â€” universal ABIs, V1+V2+V3 signing, versionCode={VERSION_CODE}, versionName={VERSION_NAME}.")
 
           # 7. Patch App build.gradle.kts (Kotlin DSL)
           app_kts = "android/app/build.gradle.kts"
@@ -1044,7 +1044,7 @@ jobs:
                   )
               if "gimbleUniversalConfig" not in ak:
                   ak += f"""
-          // gimbleUniversalConfig — universal ABI, V1+V2+V3 signing & safe release defaults
+          // gimbleUniversalConfig â€” universal ABI, V1+V2+V3 signing & safe release defaults
           android {{
               defaultConfig {{
                   versionCode = {VERSION_CODE}
@@ -1089,7 +1089,7 @@ jobs:
           }}
           """
               open(app_kts, "w", encoding="utf-8").write(ak)
-              print(f"Updated android/app/build.gradle.kts (Kotlin DSL) — universal ABIs, V1+V2+V3 signing, versionCode={VERSION_CODE}, versionName={VERSION_NAME}.")
+              print(f"Updated android/app/build.gradle.kts (Kotlin DSL) â€” universal ABIs, V1+V2+V3 signing, versionCode={VERSION_CODE}, versionName={VERSION_NAME}.")
           PYEOF
 
       - name: Configure keystore and print SHA-1 / SHA-256 fingerprints
@@ -1154,7 +1154,7 @@ jobs:
           echo "============================================================"
           echo "::notice title=GimblePlay SHA-1 ($BUILD_TYPE)::$SHA1_LINE"
           echo "::notice title=GimblePlay SHA-256 ($BUILD_TYPE)::$SHA256_LINE"
-          echo "### Firebase Android Signing Fingerprints (\`com.vinils.gimbleplay\` — \`$BUILD_TYPE\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Firebase Android Signing Fingerprints (\`com.vinils.gimbleplay\` â€” \`$BUILD_TYPE\`)" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "$SHA1_LINE" >> "$GITHUB_STEP_SUMMARY"
           echo "$SHA256_LINE" >> "$GITHUB_STEP_SUMMARY"
